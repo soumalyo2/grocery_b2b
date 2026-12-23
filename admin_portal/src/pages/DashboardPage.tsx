@@ -19,6 +19,19 @@ interface Props {
   onOpenInventory: () => void;
 }
 
+function getStatusBadgeClass(status: string): string {
+  const s = String(status || '').toUpperCase();
+  if (s === 'DELIVERED' || s === 'ACCEPTED' || s === 'ACTIVE') return 'pill badge-delivered';
+  if (s === 'PACKED' || s === 'OUT_FOR_DELIVERY' || s === 'VEHICLE_ASSIGNED' || s === 'IN_TRANSIT') {
+    return 'pill badge-packed';
+  }
+  if (s === 'PREPARING' || s === 'PENDING' || s === 'CANCELLATION_REQUESTED') {
+    return 'pill badge-preparing';
+  }
+  if (s === 'CANCELLED' || s === 'REJECTED') return 'pill badge-alert';
+  return `pill pill-${s.toLowerCase()}`;
+}
+
 export function DashboardPage({
   token,
   location,
@@ -159,7 +172,7 @@ export function DashboardPage({
                       <strong style={{ color: 'var(--ink)' }}>{formatRupees(b.grandTotalPaise)}</strong>
                     </div>
                   </div>
-                  <span className={`pill pill-${b.status.toLowerCase()}`}>{b.status}</span>
+                  <span className={getStatusBadgeClass(b.status)}>{b.status}</span>
                   {b.status === 'PENDING' && (
                     <button
                       type="button"
@@ -449,7 +462,7 @@ export function DashboardPage({
                     <td>{b.shopName || b.customerName}</td>
                     <td className="num-col">{((b.totalShippingWeightGrams || 0) / 1000).toFixed(1)} kg</td>
                     <td className="num-col">{formatRupees(b.grandTotalPaise)}</td>
-                    <td><span className={`pill pill-${b.status.toLowerCase()}`}>{b.status}</span></td>
+                    <td><span className={getStatusBadgeClass(b.status)}>{b.status}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -464,7 +477,7 @@ export function DashboardPage({
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
               <div>
                 <h2 style={{ fontSize: 18, fontWeight: 700 }}>{nextOrderDrawer.bookingNumber}</h2>
-                <span className={`pill pill-${nextOrderDrawer.status.toLowerCase()}`}>{nextOrderDrawer.status}</span>
+                <span className={getStatusBadgeClass(nextOrderDrawer.status)}>{nextOrderDrawer.status}</span>
               </div>
               <button className="btn btn-outline" onClick={() => setNextOrderDrawer(null)}>Close</button>
             </div>

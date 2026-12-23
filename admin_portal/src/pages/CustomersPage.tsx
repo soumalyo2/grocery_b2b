@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Users } from 'lucide-react';
 import { adminApi, formatRupees } from '../services/api';
-import type { Booking, CustomerSummary } from '../types';
+import { LedgerCard, ZoneHeader } from '../components/FourZoneUI';
+import {
+  CustomerProfileModal,
+  type CustomerProfileRecord,
+} from '../components/CustomerProfileModal';
+import type { Booking } from '../types';
 
 interface Props {
   token: string;
   refreshSignal: number;
+  locationName?: string;
 }
 
-export function CustomersPage({ token, refreshSignal }: Props) {
-  const [customers, setCustomers] = useState<CustomerSummary[]>([]);
+export function CustomersPage({ token, refreshSignal, locationName }: Props) {
+  const [customers, setCustomers] = useState<CustomerProfileRecord[]>([]);
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<CustomerSummary | null>(null);
+  const [selected, setSelected] = useState<CustomerProfileRecord | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
 
   const load = useCallback(async () => {
@@ -22,90 +29,102 @@ export function CustomersPage({ token, refreshSignal }: Props) {
     load();
   }, [load, refreshSignal]);
 
-  const openCustomer = async (cust: CustomerSummary) => {
+  const openCustomer = async (cust: CustomerProfileRecord) => {
     setSelected(cust);
-    const res = await adminApi.getCustomerBookings(token, cust.id);
-    setBookings(res.bookings);
+    setBookings([]);
+    try {
+      const res = await adminApi.getCustomerBookings(token, cust.id);
+      setBookings(res.bookings || []);
+    } catch {
+      setBookings([]);
+    }
   };
 
   return (
     <div>
-      <h1 style={{ fontSize: 22, fontWeight: 800, marginBottom: 14 }}>Hub Customers</h1>
+      <ZoneHeader
+        icon={Users}
+        title="Hub Customers"
+        subtitle="Inspect registered B2B customers, order volume, and view-only account profiles."
+      />
 
-      <div className="toolbar">
-        <input
-          className="input"
-          placeholder="Search customer name or phone..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ minWidth: 260 }}
-        />
+      <div className="filter-card">
+        <div className="filter-row">
+          <input
+            className="input"
+            placeholder="Search customer name or phone..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ flex: 1, minWidth: 260 }}
+          />
+        </div>
       </div>
 
-      <div className="card table-wrap">
+      <LedgerCard title="Registered Hub Customers" count={customers.length}>
         {customers.length === 0 ? (
-          <p style={{ color: '#6b7280', fontSize: 13 }}>
+          <div className="empty-state">
             No customers have placed bookings at this hub yet.
-          </p>
+          </div>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Customer Name</th>
-                <th>Phone</th>
-                <th>Total Bookings</th>
-                <th>Total Volume</th>
-                <th>Last Booking</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {customers.map((c) => (
-                <tr key={c.id}>
-                  <td style={{ fontWeight: 700 }}>{c.name}</td>
-                  <td>{c.phone}</td>
-                  <td>{c.totalBookings}</td>
-                  <td style={{ fontWeight: 700 }}>{formatRupees(c.totalSpentPaise)}</td>
-                  <td style={{ fontSize: 12, color: '#6b7280' }}>
-                    {c.lastBookingAt ? new Date(c.lastBookingAt).toLocaleString('en-IN') : '—'}
-                  </td>
-                  <td>
-                    <button className="btn btn-outline" onClick={() => openCustomer(c)}>
-                      Booking History
-                    </button>
-                  </td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Customer Name</th>
+                  <th>Phone</th>
+                  <th>Status</th>
+                  <th>Total Bookings</th>
+                  <th>Total Volume</th>
+                  <th>Last Booking</th>
+                  <th>Action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {customers.map((c) => (
+                  <tr
+                    key={c.id}
+                    className="clickable-row"
+                    onClick={() => void openCustomer(c)}
+                  >
+                    <td style={{ fontWeight: 700 }}>{c.shopName || c.name}</td>
+                    <td className="num-col">{c.phone}</td>
+                    <td>
+                      <span className="pill badge-active">
+                        {c.isActive === false ? 'Inactive' : 'Active'}
+                      </span>
+                    </td>
+                    <td className="num-col">{c.totalBookings}</td>
+                    <td className="num-col">{formatRupees(c.totalSpentPaise)}</td>
+                    <td style={{ fontSize: 12, color: 'var(--pos-muted)' }}>
+                      {c.lastBookingAt ? new Date(c.lastBookingAt).toLocaleString('en-IN') : '—'}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void openCustomer(c);
+                        }}
+                      >
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </div>
+      </LedgerCard>
 
       {selected && (
-        <div className="drawer-backdrop" onClick={() => setSelected(null)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <div>
-                <h2 style={{ fontSize: 18, fontWeight: 800 }}>{selected.name}</h2>
-                <p style={{ fontSize: 12, color: '#6b7280' }}>{selected.phone}</p>
-              </div>
-              <button className="btn btn-outline" onClick={() => setSelected(null)}>Close</button>
-            </div>
-
-            {bookings.map((b) => (
-              <div key={b.id} className="card" style={{ marginBottom: 10 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <strong>{b.bookingNumber}</strong>
-                  <span className={`pill pill-${b.status.toLowerCase()}`}>{b.status}</span>
-                </div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>
-                  {new Date(b.createdAt).toLocaleString('en-IN')} • {b.items.length} items •{' '}
-                  <strong>{formatRupees(b.totalPaise)}</strong>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <CustomerProfileModal
+          customer={selected}
+          bookings={bookings}
+          locationName={locationName}
+          onClose={() => setSelected(null)}
+        />
       )}
     </div>
   );

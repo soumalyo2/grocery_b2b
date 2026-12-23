@@ -319,7 +319,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="main-scroll">
+        <main className="main-scroll crm-main">
           <div className="content">
             {tab === 'dashboard' && metrics && (
               <DashboardPage
@@ -348,7 +348,13 @@ export default function App() {
             {tab === 'inventory' && (
               <InventoryPage token={token} location={location} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
             )}
-            {tab === 'customers' && <CustomersPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'customers' && (
+              <CustomersPage
+                token={token}
+                refreshSignal={refreshSignal}
+                locationName={location?.name || user?.locationName || undefined}
+              />
+            )}
             {tab === 'dues' && (
               <DueCollectionsPage token={token} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
             )}
