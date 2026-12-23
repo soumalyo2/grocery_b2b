@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
-  ChevronDown,
-  ChevronRight,
   LayoutDashboard,
   ClipboardList,
   Boxes,
@@ -40,13 +38,6 @@ export default function App() {
   const [recentBookings, setRecentBookings] = useState<any[]>([]);
   const [lowStockItems, setLowStockItems] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    overview: true,
-    orders: true,
-    warehouse: true,
-    customers: true,
-    governance: true,
-  });
 
   const [showNotifs, setShowNotifs] = useState(false);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
@@ -167,12 +158,12 @@ export default function App() {
         },
         {
           id: 'assisted',
-          label: 'Create Order for Customer',
+          label: 'Create Order',
           icon: ClipboardList,
         },
         {
           id: 'invoices',
-          label: 'Branch Invoices & Returns',
+          label: 'Invoices & Returns',
           icon: FileText,
         },
       ],
@@ -219,42 +210,31 @@ export default function App() {
         </div>
 
         <nav className="sidebar-scroll">
-          {groups.map((grp) => {
-            const isOpen = openGroups[grp.id] !== false;
-            return (
-              <div key={grp.id} className="nav-group">
-                <button
-                  type="button"
-                  className="nav-group-btn"
-                  onClick={() => setOpenGroups((p) => ({ ...p, [grp.id]: !isOpen }))}
-                >
-                  <span>{grp.label}</span>
-                  {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                </button>
-                {isOpen &&
-                  grp.items.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        className={`nav-btn nav-btn-indented ${tab === item.id ? 'active' : ''}`}
-                        onClick={() => setTab(item.id)}
-                      >
-                        <span className="nav-btn-inner">
-                          <Icon size={15} />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.badge && (
-                          <span className={`nav-badge ${item.alert ? 'nav-badge-alert' : ''}`}>
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-              </div>
-            );
-          })}
+          {groups.map((grp) => (
+            <div key={grp.id} className="nav-group">
+              <div className="nav-group-label">{grp.label}</div>
+              {grp.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    className={`nav-btn nav-btn-indented ${tab === item.id ? 'active' : ''}`}
+                    onClick={() => setTab(item.id)}
+                  >
+                    <span className="nav-btn-inner">
+                      <Icon size={15} />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.badge && (
+                      <span className={`nav-badge ${item.alert ? 'nav-badge-alert' : ''}`}>
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="sidebar-footer">
@@ -340,7 +320,11 @@ export default function App() {
               <BookingsPage token={token} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
             )}
             {tab === 'assisted' && (
-              <AdminAssistedOrderPage token={token} onDataChanged={() => loadDashboard(token)} />
+              <AdminAssistedOrderPage
+                token={token}
+                locationId={location?.id || user?.locationId}
+                onDataChanged={() => loadDashboard(token)}
+              />
             )}
             {tab === 'invoices' && (
               <BranchInvoicesPage token={token} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />

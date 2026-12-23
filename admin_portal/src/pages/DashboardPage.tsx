@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { adminApi, exportRowsToCsv, formatBaseQty, formatRupees } from '../services/api';
 import { LedgerCard, ZoneHeader } from '../components/FourZoneUI';
+import { DetailModal } from '../components/DetailModal';
 
 interface Props {
   token: string;
@@ -472,37 +473,61 @@ export function DashboardPage({
       </LedgerCard>
 
       {nextOrderDrawer && (
-        <div className="drawer-backdrop" onClick={() => setNextOrderDrawer(null)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div>
-                <h2 style={{ fontSize: 18, fontWeight: 700 }}>{nextOrderDrawer.bookingNumber}</h2>
-                <span className={getStatusBadgeClass(nextOrderDrawer.status)}>{nextOrderDrawer.status}</span>
-              </div>
-              <button className="btn btn-outline" onClick={() => setNextOrderDrawer(null)}>Close</button>
-            </div>
-            <div className="card" style={{ marginBottom: 14 }}>
-              <div><strong>Shop:</strong> {nextOrderDrawer.shopName || nextOrderDrawer.customerName}</div>
-              <div><strong>Weight:</strong> {((nextOrderDrawer.totalShippingWeightGrams || 0) / 1000).toFixed(1)} kg</div>
-              <div><strong>Grand Total:</strong> {formatRupees(nextOrderDrawer.grandTotalPaise)}</div>
-            </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <DetailModal
+          open={Boolean(nextOrderDrawer)}
+          onClose={() => setNextOrderDrawer(null)}
+          title={nextOrderDrawer.bookingNumber}
+          subtitle={nextOrderDrawer.shopName || nextOrderDrawer.customerName}
+          badgeText={nextOrderDrawer.status}
+          badgeClassName={getStatusBadgeClass(nextOrderDrawer.status)}
+          icon={<LayoutDashboard size={20} />}
+          kpis={[
+            { label: 'ITEMS', value: String(nextOrderDrawer.items?.length ?? 0) },
+            { label: 'WEIGHT', value: `${((nextOrderDrawer.totalShippingWeightGrams || 0) / 1000).toFixed(1)} kg` },
+            { label: 'GRAND TOTAL', value: formatRupees(nextOrderDrawer.grandTotalPaise) },
+            { label: 'STATUS', value: nextOrderDrawer.status },
+          ]}
+          footerActions={
+            <>
               {nextOrderDrawer.status === 'PENDING' && (
                 <>
-                  <button className="btn btn-primary" onClick={() => handleAcceptOrder(nextOrderDrawer.id)}>
-                    Accept Booking
-                  </button>
                   <button className="btn btn-danger" onClick={() => handleRejectOrder(nextOrderDrawer)}>
                     Reject Booking
                   </button>
+                  <button className="btn btn-primary" onClick={() => handleAcceptOrder(nextOrderDrawer.id)}>
+                    Accept Booking
+                  </button>
                 </>
               )}
-              <button className="btn btn-outline" onClick={() => { setNextOrderDrawer(null); onOpenBookings(); }}>
+              <button
+                className="btn btn-outline"
+                onClick={() => {
+                  setNextOrderDrawer(null);
+                  onOpenBookings();
+                }}
+              >
                 Full Dispatch Controls →
               </button>
+            </>
+          }
+        >
+          <div className="card" style={{ padding: '16px 18px' }}>
+            <div className="profile-info-grid">
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>SHOP / BUYER</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{nextOrderDrawer.shopName || nextOrderDrawer.customerName}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>WEIGHT</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{((nextOrderDrawer.totalShippingWeightGrams || 0) / 1000).toFixed(1)} kg</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>GRAND TOTAL</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{formatRupees(nextOrderDrawer.grandTotalPaise)}</div>
+              </div>
             </div>
           </div>
-        </div>
+        </DetailModal>
       )}
 
       {restockTarget && (

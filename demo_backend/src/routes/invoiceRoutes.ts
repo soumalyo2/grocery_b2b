@@ -24,40 +24,51 @@ export const invoiceRouter = Router();
 
 invoiceRouter.use(authenticate);
 
-const createInvoiceSchema = z.object({
-  branchId: z.string().min(1),
-  godownId: z.string().min(1),
-  customerId: z.string().min(1),
-  bookingId: z.string().nullable().optional(),
-  orderType: z.enum(['WALK_IN', 'DELIVERY', 'ADMIN_ASSISTED']),
-  deliveryFeePaise: z.number().int().min(0).optional(),
-  isTaxEnabled: z.boolean().optional(),
-  notes: z.string().max(1000).nullable().optional(),
-  items: z
-    .array(
-      z.object({
-        productId: z.string().min(1),
-        itemRateId: z.string().nullable().optional(),
-        qty: z.number().positive(),
-        unitType: z.enum(['BOX', 'BAG', 'KG', 'G', 'LITER', 'ML', 'PIECE']).optional(),
-        isLoose: z.boolean().optional(),
-        conversionFactor: z.number().positive().optional(),
-        unitPricePaise: z.number().int().min(0).optional(),
-        gstRatePercent: z.number().min(0).optional(),
+const createInvoiceSchema = z
+  .object({
+    branchId: z.string().min(1),
+    godownId: z.string().min(1),
+    customerId: z.string().min(1).optional(),
+    walkin_customer: z
+      .object({
+        name: z.string().trim().min(1, 'Walk-in name is required'),
+        phone: z.string().trim().min(10, 'Valid phone number is required'),
+        address: z.string().trim().optional(),
       })
-    )
-    .min(1),
-  payments: z
-    .array(
-      z.object({
-        paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CREDIT_ADJUSTMENT']),
-        amountPaise: z.number().int().positive(),
-        referenceNo: z.string().max(120).nullable().optional(),
-        notes: z.string().max(500).nullable().optional(),
-      })
-    )
-    .optional(),
-});
+      .optional(),
+    bookingId: z.string().nullable().optional(),
+    orderType: z.enum(['WALK_IN', 'DELIVERY', 'ADMIN_ASSISTED']),
+    deliveryFeePaise: z.number().int().min(0).optional(),
+    isTaxEnabled: z.boolean().optional(),
+    notes: z.string().max(1000).nullable().optional(),
+    items: z
+      .array(
+        z.object({
+          productId: z.string().min(1),
+          itemRateId: z.string().nullable().optional(),
+          qty: z.number().positive(),
+          unitType: z.enum(['BOX', 'BAG', 'KG', 'G', 'LITER', 'ML', 'PIECE']).optional(),
+          isLoose: z.boolean().optional(),
+          conversionFactor: z.number().positive().optional(),
+          unitPricePaise: z.number().int().min(0).optional(),
+          gstRatePercent: z.number().min(0).optional(),
+        })
+      )
+      .min(1),
+    payments: z
+      .array(
+        z.object({
+          paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CREDIT_ADJUSTMENT']),
+          amountPaise: z.number().int().positive(),
+          referenceNo: z.string().max(120).nullable().optional(),
+          notes: z.string().max(500).nullable().optional(),
+        })
+      )
+      .optional(),
+  })
+  .refine((data) => Boolean(data.customerId || data.walkin_customer), {
+    message: 'Either customerId or walkin_customer is required',
+  });
 
 const collectInstallmentSchema = z.object({
   customerId: z.string().min(1).optional(),

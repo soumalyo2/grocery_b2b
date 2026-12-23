@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../database/db';
 import { AppError } from './authService';
@@ -40,7 +41,16 @@ function assertActorInvoiceAccess(
   }
 }
 
-export function createInvoice(payload: CreateInvoicePayload, actor: AuthenticatedUser) {
+export type CreateInvoiceInput = Omit<CreateInvoicePayload, 'customerId'> & {
+  customerId?: string;
+  walkin_customer?: {
+    name: string;
+    phone: string;
+    address?: string;
+  };
+};
+
+export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedUser) {
   const db = getDb();
 
   if (actor.role === 'STAFF') {
@@ -71,10 +81,87 @@ export function createInvoice(payload: CreateInvoicePayload, actor: Authenticate
       | undefined;
     if (!godown) throw new AppError(404, 'Godown not found');
 
-    const customer = db
-      .prepare('SELECT id, name, current_due_paise FROM users WHERE id = ?')
-      .get(payload.customerId) as { id: string; name: string; current_due_paise: number } | undefined;
-    if (!customer) throw new AppError(404, 'Customer not found');
+    let customer: { id: string; name: string; current_due_paise: number } | undefined;
+
+    if (payload.customerId) {
+      customer = db
+        .prepare('SELECT id, name, current_due_paise FROM users WHERE id = ?')
+        .get(payload.customerId) as { id: string; name: string; current_due_paise: number } | undefined;
+      if (!customer) throw new AppError(404, 'Customer not found');
+    } else if (payload.walkin_customer) {
+      const walkinName = payload.walkin_customer.name.trim();
+      const normalizedPhone = payload.walkin_customer.phone.replace(/\s+/g, '').trim();
+
+      const existing = db
+        .prepare('SELECT id, name, role, is_active, current_due_paise FROM users WHERE phone = ?')
+        .get(normalizedPhone) as
+        | { id: string; name: string; role: string; is_active: number; current_due_paise: number }
+        | undefined;
+
+      if (existing) {
+        if (existing.role !== 'CUSTOMER') {
+          throw new AppError(400, `Phone ${normalizedPhone} belongs to a non-customer account`);
+        }
+        if (existing.is_active === 0) {
+          db.prepare(`UPDATE users SET is_active = 1, updated_at = datetime('now') WHERE id = ?`).run(
+            existing.id
+          );
+        }
+        const custProfile = db
+          .prepare('SELECT user_id, shop_name FROM customers WHERE user_id = ?')
+          .get(existing.id) as { user_id: string; shop_name: string | null } | undefined;
+        if (!custProfile) {
+          db.prepare(`
+            INSERT INTO customers (user_id, shop_name, owner_name, gstin, default_location_id)
+            VALUES (?, ?, ?, NULL, ?)
+          `).run(existing.id, walkinName, walkinName, payload.godownId);
+        } else if (!custProfile.shop_name) {
+          db.prepare('UPDATE customers SET shop_name = ? WHERE user_id = ?').run(walkinName, existing.id);
+        }
+        customer = {
+          id: existing.id,
+          name: existing.name || walkinName,
+          current_due_paise: existing.current_due_paise ?? 0,
+        };
+      } else {
+        const newUserId = uuidv4();
+        const unusablePasswordHash = crypto.randomBytes(32).toString('hex');
+        db.prepare(`
+          INSERT INTO users (
+            id, name, phone, password_hash, role, location_id, branch_id,
+            customer_type, credit_limit_paise, current_due_paise, is_active
+          ) VALUES (?, ?, ?, ?, 'CUSTOMER', ?, ?, 'DAILY', 0, 0, 1)
+        `).run(
+          newUserId,
+          walkinName,
+          normalizedPhone,
+          unusablePasswordHash,
+          payload.godownId,
+          payload.branchId
+        );
+
+        db.prepare(`
+          INSERT INTO customers (user_id, shop_name, owner_name, gstin, default_location_id)
+          VALUES (?, ?, ?, NULL, ?)
+        `).run(newUserId, walkinName, walkinName, payload.godownId);
+
+        recordAudit({
+          actorId: actor.id,
+          actorRole: actor.role,
+          locationId: payload.godownId,
+          action: 'WALKIN_CUSTOMER_CREATED',
+          entityType: 'USER',
+          entityId: newUserId,
+          details: { name: walkinName, phone: normalizedPhone },
+        });
+
+        customer = { id: newUserId, name: walkinName, current_due_paise: 0 };
+      }
+    } else {
+      throw new AppError(400, 'Either customerId or walkin_customer is required');
+    }
+
+    const resolvedCustomerId = customer.id;
 
     const previousDuePaise = customer.current_due_paise ?? 0;
     const isTaxEnabled = payload.isTaxEnabled ? 1 : 0;
@@ -243,7 +330,7 @@ export function createInvoice(payload: CreateInvoicePayload, actor: Authenticate
       invoiceNumber,
       payload.branchId,
       payload.godownId,
-      payload.customerId,
+      resolvedCustomerId,
       actor.id,
       payload.bookingId ?? null,
       payload.orderType,
@@ -296,7 +383,7 @@ export function createInvoice(payload: CreateInvoicePayload, actor: Authenticate
       insertPaymentStmt.run(
         uuidv4(),
         invoiceId,
-        payload.customerId,
+        resolvedCustomerId,
         actor.id,
         p.paymentMode,
         Math.round(p.amountPaise),
@@ -308,7 +395,7 @@ export function createInvoice(payload: CreateInvoicePayload, actor: Authenticate
     if (dueAmountPaise > 0) {
       db.prepare(`UPDATE users SET current_due_paise = current_due_paise + ?, updated_at = datetime('now') WHERE id = ?`).run(
         dueAmountPaise,
-        payload.customerId
+        resolvedCustomerId
       );
     }
 

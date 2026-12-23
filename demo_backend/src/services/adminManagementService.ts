@@ -176,8 +176,10 @@ export function listCustomers(filters: { locationId?: string | null; search?: st
   const params: any[] = [];
 
   if (filters.locationId) {
-    conditions.push('EXISTS (SELECT 1 FROM bookings b2 WHERE b2.customer_id = u.id AND b2.location_id = ?)');
-    params.push(filters.locationId);
+    conditions.push(
+      '(u.location_id = ? OR EXISTS (SELECT 1 FROM bookings b2 WHERE b2.customer_id = u.id AND b2.location_id = ?) OR EXISTS (SELECT 1 FROM invoices i2 WHERE i2.customer_id = u.id AND i2.godown_id = ?))'
+    );
+    params.push(filters.locationId, filters.locationId, filters.locationId);
   }
 
   if (filters.search) {

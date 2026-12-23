@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Boxes, Plus } from 'lucide-react';
 import { adminApi, formatBaseQty, formatRupees } from '../services/api';
 import { GodownAddProductDrawer } from '../components/GodownAddProductDrawer';
+import { DetailModal } from '../components/DetailModal';
 
 interface Props {
   token: string;
@@ -177,30 +178,93 @@ export function InventoryPage({ token, location, refreshSignal, onDataChanged }:
       )}
 
       {adjustTarget && (
-        <div className="drawer-backdrop" onClick={() => setAdjustTarget(null)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 6 }}>Adjust Godown Stock</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
-              {adjustTarget.name} — Current: <strong>{adjustTarget.availableSalesQty} {adjustTarget.salesUnit}s</strong>
-            </p>
-            <form onSubmit={handleAdjust}>
-              <div style={{ marginBottom: 14 }}>
+        <DetailModal
+          open={Boolean(adjustTarget)}
+          onClose={() => setAdjustTarget(null)}
+          title={adjustTarget.name}
+          subtitle={`${adjustTarget.salesUnit} (${formatBaseQty(adjustTarget.conversionFactorMillis, adjustTarget.baseUnit)}) · ${location?.name || 'Godown'}`}
+          metaLine={`SKU: ${adjustTarget.sku}`}
+          badgeText={adjustTarget.isLowStock ? 'Low Stock' : 'In Stock'}
+          badgeClassName={adjustTarget.isLowStock ? 'pill badge-alert' : 'pill badge-active'}
+          icon={<Boxes size={20} />}
+          kpis={[
+            {
+              label: 'AVAILABLE',
+              value: `${adjustTarget.availableSalesQty} ${adjustTarget.salesUnit}s`,
+              valueColor: adjustTarget.isLowStock ? 'var(--pos-due)' : 'var(--pos-sage)',
+            },
+            {
+              label: 'RESERVED',
+              value: `${adjustTarget.reservedSalesQty ?? 0} ${adjustTarget.salesUnit}s`,
+            },
+            {
+              label: 'UNIT RATE',
+              value: formatRupees(adjustTarget.ratePaise ?? 0),
+            },
+            {
+              label: 'INVENTORY VALUE',
+              value: formatRupees((adjustTarget.availableSalesQty || 0) * (adjustTarget.ratePaise || 0)),
+            },
+          ]}
+          footerActions={
+            <button type="submit" form="adjust-stock-form" className="btn btn-primary">
+              Save Stock Adjustment
+            </button>
+          }
+        >
+          <div className="card" style={{ padding: '16px 18px' }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--pos-navy)', marginBottom: 10 }}>
+              Product &amp; Unit Details
+            </div>
+            <div className="profile-info-grid">
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>SKU</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{adjustTarget.sku}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>SALES UNIT</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{adjustTarget.salesUnit}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>GODOWN / HUB</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{location?.name || '—'}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="card" style={{ padding: '16px 18px' }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--pos-navy)', marginBottom: 10 }}>
+              Restock / Adjust Stock
+            </div>
+            <form id="adjust-stock-form" onSubmit={handleAdjust} style={{ display: 'grid', gap: 12 }}>
+              <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
                   Delta ({adjustTarget.salesUnit}s, negative to deduct)
                 </label>
-                <input className="input" type="number" style={{ width: '100%' }} value={deltaQty} onChange={(e) => setDeltaQty(e.target.value)} required />
+                <input
+                  className="input"
+                  type="number"
+                  style={{ width: '100%' }}
+                  value={deltaQty}
+                  onChange={(e) => setDeltaQty(e.target.value)}
+                  required
+                />
               </div>
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Reason</label>
-                <input className="input" style={{ width: '100%' }} value={reason} onChange={(e) => setReason(e.target.value)} required />
-              </div>
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button type="submit" className="btn btn-primary">Save</button>
-                <button type="button" className="btn btn-outline" onClick={() => setAdjustTarget(null)}>Cancel</button>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+                  Audit Reason
+                </label>
+                <input
+                  className="input"
+                  style={{ width: '100%' }}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  required
+                />
               </div>
             </form>
           </div>
-        </div>
+        </DetailModal>
       )}
 
       {showAdd && location && (
