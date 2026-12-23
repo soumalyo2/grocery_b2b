@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  Globe,
+  MapPin,
+  UserCog,
+  ClipboardList,
+  Users,
+  Boxes,
+  Tags,
+  Truck,
+  AlertTriangle,
+  ShieldCheck,
+  Search,
+  LogOut,
+} from 'lucide-react';
+import { API_URL, crmApi, formatRupees } from './services/api';
+import { LoginPage } from './pages/LoginPage';
+import { GlobalDashboardPage } from './pages/GlobalDashboardPage';
+import { AdminsPage, LocationsPage } from './pages/LocationsAdminsPage';
+import { GlobalBookingsPage, GlobalCustomersPage } from './pages/GlobalBookingsCustomersPage';
+import { GlobalCatalogPage, GlobalInventoryPage } from './pages/GlobalInventoryCatalogPage';
+import {
+  ComplaintsOversightPage,
+  DeliveryRulesPage,
+  GlobalAuditLogsPage,
+} from './pages/GlobalReportsAuditPage';
+
+type Tab =
+  | 'dashboard'
+  | 'bookings'
+  | 'stock_conflicts'
+  | 'cancellations'
+  | 'locations'
+  | 'inventory'
+  | 'catalog'
+  | 'delivery'
+  | 'customers'
+  | 'complaints'
+  | 'admins'
+  | 'audit';
+
+const BREADCRUMBS: Record<Tab, string> = {
+  dashboard: 'Overview / Global Ecosystem',
+  bookings: 'Orders & Fulfilment / All Bookings',
+  stock_conflicts: 'Orders & Fulfilment / Stock Alerts',
+  cancellations: 'Orders & Fulfilment / Cancellations',
+  locations: 'Warehouse & Catalogue / Godowns & Pincodes',
+  inventory: 'Warehouse & Catalogue / Inventory & Transfers',
+  catalog: 'Warehouse & Catalogue / Catalogue, Units & Rates',
+  delivery: 'Warehouse & Catalogue / Delivery Rules',
+  customers: 'Customers & Support / All Customers',
+  complaints: 'Customers & Support / Complaints',
+  admins: 'Governance / Admin Accounts',
+  audit: 'Governance / Global Audit Logs',
+};
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('crm_token'));
+  const [user, setUser] = useState<any | null>(null);
+  const [booting, setBooting] = useState(Boolean(localStorage.getItem('crm_token')));
+  const [tab, setTab] = useState<Tab>('dashboard');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>(new Date().toLocaleTimeString('en-IN'));
+
+  const [counts, setCounts] = useState({ bookings: 0, lowStock: 0, cancellations: 0, complaints: 0 });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    overview: true,
+    orders: true,
+    warehouse: true,
+    customers: true,
+    governance: true,
+  });
+
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [recentEvents, setRecentEvents] = useState<any[]>([]);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [quickQuery, setQuickQuery] = useState('');
+  const [quickBookings, setQuickBookings] = useState<any[]>([]);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  const syncBadges = useCallback(async (authToken: string) => {
+    try {
+      const [dash, comp] = await Promise.all([
+        crmApi.getDashboard(authToken),
+        crmApi.getComplaints(authToken),
+      ]);
+      setCounts({
+        bookings: dash.metrics?.totalBookings || 0,
+        lowStock: dash.metrics?.lowStockCount || 0,
+        cancellations: dash.metrics?.cancellationRequests || 0,
+        complaints: comp.complaints.filter((c: any) => c.status !== 'RESOLVED').length,
+      });
+      setRecentEvents(dash.recentLogs || []);
+      setLastSyncedAt(new Date().toLocaleTimeString('en-IN'));
+    } catch {
+      // ignore transient
+    }
+  }, []);
+
+  useEffect(() => {
+    // Strip any leftover dark theme attribute
+    document.documentElement.removeAttribute('data-theme');
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickSearch((s) => !s);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setBooting(false);
+      return;
+    }
+    crmApi
+      .me(token)
+      .then(async (res) => {
+        if (res.user.role !== 'SUPER_ADMIN') throw new Error('Unauthorized');
+        setUser(res.user);
+        await syncBadges(token);
+      })
+      .catch(() => {
+        localStorage.removeItem('crm_token');
+        setToken(null);
+      })
+      .finally(() => setBooting(false));
+  }, [token, syncBadges]);
+
+  useEffect(() => {
+    if (!token || !user) return;
+    const es = new EventSource(`${API_URL}/api/events/stream?token=${encodeURIComponent(token)}`);
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+
+    const bump = () => {
+      setRefreshSignal((s) => s + 1);
+      syncBadges(token);
+    };
+    [
+      'BOOKING_CREATED',
+      'BOOKING_UPDATED',
+      'DELIVERY_UPDATED',
+      'STOCK_UPDATED',
+      'RATE_UPDATED',
+      'UNIT_UPDATED',
+      'PRODUCT_UPDATED',
+      'DELIVERY_RULE_UPDATED',
+      'COMPLAINT_UPDATED',
+      'LOCATION_UPDATED',
+      'ADMIN_UPDATED',
+    ].forEach((ev) => es.addEventListener(ev, bump));
+
+    return () => es.close();
+  }, [token, user, syncBadges]);
+
+  useEffect(() => {
+    if (!token || !showQuickSearch) return;
+    crmApi.getBookings(token, { search: quickQuery }).then((r) => setQuickBookings(r.bookings.slice(0, 6)));
+  }, [token, showQuickSearch, quickQuery]);
+
+  const handleManualSync = () => {
+    if (!token) return;
+    setRefreshSignal((s) => s + 1);
+    syncBadges(token);
+  };
+
+  const handleLogin = (newToken: string, newUser: any) => {
+    localStorage.setItem('crm_token', newToken);
+    setToken(newToken);
+    setUser(newUser);
+    syncBadges(newToken);
+  };
+
+  const handleLogout = async () => {
+    if (token) await crmApi.logout(token).catch(() => {});
+    localStorage.removeItem('crm_token');
+    setToken(null);
+    setUser(null);
+    setShowLogoutConfirm(false);
+  };
+
+  if (booting) return <div style={{ padding: 40, textAlign: 'center' }}>Loading Super Admin CRM...</div>;
+  if (!token || !user) return <LoginPage onLogin={handleLogin} />;
+
+  const groups: {
+    id: string;
+    label: string;
+    items: { id: Tab; label: string; icon: any; badge?: number; urgent?: boolean }[];
+  }[] = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      items: [{ id: 'dashboard', label: 'Global Dashboard', icon: Globe }],
+    },
+    {
+      id: 'orders',
+      label: 'Orders & Fulfilment',
+      items: [
+        { id: 'bookings', label: 'All Bookings', icon: ClipboardList, badge: counts.bookings },
+        { id: 'stock_conflicts', label: 'Stock Alerts', icon: AlertTriangle, badge: counts.lowStock, urgent: true },
+        { id: 'cancellations', label: 'Cancellations', icon: ClipboardList, badge: counts.cancellations, urgent: true },
+      ],
+    },
+    {
+      id: 'warehouse',
+      label: 'Warehouse & Catalogue',
+      items: [
+        { id: 'locations', label: 'Godowns & Pincodes', icon: MapPin },
+        { id: 'inventory', label: 'Inventory & Transfers', icon: Boxes },
+        { id: 'catalog', label: 'Catalogue, Units & Rates', icon: Tags },
+        { id: 'delivery', label: 'Delivery Rules', icon: Truck },
+      ],
+    },
+    {
+      id: 'customers',
+      label: 'Customers & Support',
+      items: [
+        { id: 'customers', label: 'All Customers', icon: Users },
+        { id: 'complaints', label: 'Complaints', icon: AlertTriangle, badge: counts.complaints, urgent: true },
+      ],
+    },
+    {
+      id: 'governance',
+      label: 'Governance',
+      items: [
+        { id: 'admins', label: 'Admin Accounts', icon: UserCog },
+        { id: 'audit', label: 'Global Audit Logs', icon: ShieldCheck },
+      ],
+    },
+  ];
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand">
+          <img src="/mi_logo.png" alt="M. I. Traders" width={34} height={34} style={{ flexShrink: 0, borderRadius: '50%', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.2)' }} />
+          <div>
+            <h2>M. I. Traders</h2>
+            <span>GLOBAL CONTROL</span>
+          </div>
+        </div>
+
+        <nav className="sidebar-scroll">
+          {groups.map((grp) => {
+            const isOpen = openGroups[grp.id] !== false;
+            return (
+              <div key={grp.id} className="nav-group">
+                <button
+                  type="button"
+                  className="nav-group-btn"
+                  onClick={() => setOpenGroups((p) => ({ ...p, [grp.id]: !isOpen }))}
+                >
+                  <span>{grp.label}</span>
+                  {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </button>
+                {isOpen &&
+                  grp.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        className={`nav-btn nav-btn-indented ${tab === item.id ? 'active' : ''}`}
+                        onClick={() => setTab(item.id)}
+                      >
+                        <span className="nav-btn-inner">
+                          <Icon size={15} />
+                          <span>{item.label}</span>
+                        </span>
+                        {item.badge !== undefined && item.badge > 0 && (
+                          <span className={`nav-badge ${item.urgent ? '' : 'nav-badge-neutral'}`}>
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-footer">
+          <select
+            className="select"
+            value={locationFilter}
+            onChange={(e) => setLocationFilter(e.target.value)}
+            aria-label="Quick Godown Switcher"
+          >
+            <option value="">All Godowns</option>
+            <option value="loc_kolkata">Kolkata Central</option>
+            <option value="loc_howrah">Howrah Hub</option>
+            <option value="loc_n24p">North 24 Parganas</option>
+          </select>
+
+          <button className="nav-btn" onClick={() => setShowLogoutConfirm(true)}>
+            <span className="nav-btn-inner">
+              <LogOut size={16} />
+              <span>Logout</span>
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="topbar-left">
+            <div className="breadcrumb">
+              <span>CRM</span>
+              <span>/</span>
+              <strong>{BREADCRUMBS[tab]}</strong>
+            </div>
+
+            <button
+              type="button"
+              className={`sync-pill ${sseConnected ? 'sync-pill-live' : 'sync-pill-warn'}`}
+              onClick={handleManualSync}
+              title={`Last synced at ${lastSyncedAt} — click to refresh`}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 99,
+                  background: sseConnected ? '#6E8576' : '#C89B5E',
+                  display: 'inline-block',
+                }}
+              />
+              <span>{sseConnected ? 'Global Live Sync' : 'Reconnecting...'}</span>
+            </button>
+          </div>
+
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="kbd-trigger"
+              onClick={() => setShowQuickSearch(true)}
+            >
+              <Search size={14} />
+              <span>Quick Search</span>
+              <span className="kbd-chip">Ctrl+K</span>
+            </button>
+
+            <button
+              type="button"
+              className="icon-pill-btn"
+              onClick={() => setShowNotifs(true)}
+              title="Notifications & Activity"
+            >
+              <Bell size={16} />
+              {recentEvents.length > 0 && <span className="bell-dot" />}
+            </button>
+
+            <button
+              type="button"
+              className="profile-chip"
+              onClick={() => setTab('admins')}
+            >
+              <span>{user.name}</span>
+              <span className="pill pill-accepted">SUPER ADMIN</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="main-scroll">
+          <div className="content">
+            {tab === 'dashboard' && (
+              <GlobalDashboardPage
+                token={token}
+                refreshSignal={refreshSignal}
+                locationFilter={locationFilter}
+                onChangeLocationFilter={setLocationFilter}
+                onNavigate={(nextTab) => setTab(nextTab as Tab)}
+              />
+            )}
+            {tab === 'bookings' && (
+              <GlobalBookingsPage token={token} refreshSignal={refreshSignal} />
+            )}
+            {tab === 'cancellations' && (
+              <GlobalBookingsPage
+                token={token}
+                refreshSignal={refreshSignal}
+                initialStatus="CANCELLATION_REQUESTED"
+                title="Cancellation Requests"
+              />
+            )}
+            {tab === 'stock_conflicts' && (
+              <GlobalInventoryPage token={token} refreshSignal={refreshSignal} />
+            )}
+            {tab === 'locations' && <LocationsPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'admins' && <AdminsPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'customers' && <GlobalCustomersPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'inventory' && <GlobalInventoryPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'catalog' && <GlobalCatalogPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'delivery' && <DeliveryRulesPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'complaints' && <ComplaintsOversightPage token={token} refreshSignal={refreshSignal} />}
+            {tab === 'audit' && <GlobalAuditLogsPage token={token} refreshSignal={refreshSignal} />}
+          </div>
+        </main>
+      </div>
+
+      {showNotifs && (
+        <div className="drawer-backdrop" onClick={() => setShowNotifs(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 800 }}>Live Activity & Alerts</h2>
+              <button className="btn btn-outline" onClick={() => setShowNotifs(false)}>Close</button>
+            </div>
+            {recentEvents.length === 0 ? (
+              <div className="empty-state">No recent events recorded.</div>
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }}>
+                {recentEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="triage-row"
+                    onClick={() => {
+                      setShowNotifs(false);
+                      setTab(ev.entityType === 'BOOKING' ? 'bookings' : 'audit');
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.action}</div>
+                      <div style={{ fontSize: 11, color: 'var(--slate)' }}>
+                        {ev.actorName} · {ev.locationName || 'Global'}
+                      </div>
+                    </div>
+                    <span className="pill pill-pending">Jump →</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showQuickSearch && (
+        <div className="modal-backdrop" onClick={() => setShowQuickSearch(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: 16, fontWeight: 800, marginBottom: 10 }}>Global Quick Search (Ctrl+K)</h3>
+            <input
+              className="input"
+              style={{ width: '100%', marginBottom: 12 }}
+              placeholder="Search booking #, shop name, or phone..."
+              value={quickQuery}
+              onChange={(e) => setQuickQuery(e.target.value)}
+              autoFocus
+            />
+            <div style={{ display: 'grid', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+              {quickBookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="triage-row"
+                  onClick={() => {
+                    setShowQuickSearch(false);
+                    setTab('bookings');
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{b.bookingNumber}</div>
+                    <div style={{ fontSize: 11, color: 'var(--slate)' }}>
+                      {b.shopName || b.customerName} · {b.locationName}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div className="num-col">{formatRupees(b.grandTotalPaise)}</div>
+                    <span className="pill pill-pending">{b.status}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showLogoutConfirm && (
+        <div className="modal-backdrop" onClick={() => setShowLogoutConfirm(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: 17, fontWeight: 800, marginBottom: 6 }}>Confirm Logout</h3>
+            <p style={{ fontSize: 13, color: 'var(--slate)', marginBottom: 16 }}>
+              End your Super Admin CRM session? You will need to sign in again.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button className="btn btn-outline" onClick={() => setShowLogoutConfirm(false)}>Cancel</button>
+              <button className="btn btn-danger" onClick={handleLogout}>Logout</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

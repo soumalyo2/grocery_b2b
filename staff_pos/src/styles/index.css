@@ -1,0 +1,290 @@
+:root {
+  --pos-navy: #1A2E40;       /* Primary Trust: topbar, hero strip, primary CTA, F1 card */
+  --pos-steel: #4B6B88;      /* Secondary Balance: F4 card, info tags, secondary actions */
+  --pos-sage: #5D7260;       /* Supporting Growth: in-stock, live dot, Full Cash, success */
+  --pos-sand: #DECBB7;       /* Neutral Accent: soft borders, subtle dividers, hover tints */
+  --pos-charcoal: #2C2E35;   /* Base Grounding: headings, SKU titles, tabular-nums currency */
+  --pos-ochre: #C89241;      /* Accent Highlight: F2 Delivery card, UPI highlight, focus rings */
+
+  --pos-bg: #F7F6F2;         /* Clean off-white canvas (zero glare on long shifts) */
+  --pos-surface: #FFFFFF;    /* Card & panel surface */
+  --pos-border: #E8E0D5;     /* Crisp 1px hairlines */
+  --pos-muted: #666B75;      /* Subtitles & helper labels */
+  --pos-due: #B44332;        /* Semantic Alert: F3 Collect Due, Previous Due, Out of Stock */
+
+  /* Uniform semantic & surface aliases */
+  --bg-base: var(--pos-bg);
+  --bg-raised: var(--pos-surface);
+  --bg-inset: #F1EFE9;
+  --border: var(--pos-border);
+  --ink: var(--pos-charcoal);
+  --ink-muted: var(--pos-muted);
+  --accent: var(--pos-navy);
+  --accent-hover: #132230;
+  --accent-soft: #E9EEF3;
+  --due: var(--pos-due);
+  --due-soft: #F9E8E5;
+  --partial: var(--pos-ochre);
+  --partial-soft: #FBF2E4;
+  --sage-soft: #EAF0EB;
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --shadow: 0 4px 14px rgba(26, 46, 64, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background: var(--pos-bg);
+  color: var(--pos-charcoal);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.card {
+  background: var(--pos-surface);
+  border: 1px solid var(--pos-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.input,
+.select {
+  width: 100%;
+  background: var(--bg-inset);
+  border: 1px solid var(--pos-border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  color: var(--pos-charcoal);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.input:focus,
+.select:focus {
+  border-color: var(--pos-ochre);
+  box-shadow: 0 0 0 3px rgba(200, 146, 65, 0.16);
+  background: #FFFFFF;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--pos-border);
+  border-radius: var(--radius-sm);
+  padding: 9px 14px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  background: var(--pos-surface);
+  color: var(--pos-charcoal);
+}
+
+.btn:hover:not(:disabled) {
+  background: rgba(222, 203, 183, 0.28);
+  border-color: var(--pos-sand);
+}
+
+.btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--pos-navy);
+  border-color: var(--pos-navy);
+  color: #FFFFFF;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #132230;
+  border-color: #132230;
+}
+
+.btn-soft {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--pos-navy);
+}
+
+.btn-soft:hover:not(:disabled) {
+  background: #DCE4EC;
+}
+
+.btn-sage {
+  background: var(--sage-soft);
+  border-color: rgba(93, 114, 96, 0.28);
+  color: var(--pos-sage);
+}
+
+.btn-sage:hover:not(:disabled) {
+  background: #DCE6DD;
+}
+
+.btn-ochre {
+  background: var(--partial-soft);
+  border-color: rgba(200, 146, 65, 0.35);
+  color: #936621;
+}
+
+.btn-ochre:hover:not(:disabled) {
+  background: #F6E6CD;
+}
+
+.btn-due {
+  background: var(--due-soft);
+  border-color: rgba(180, 67, 50, 0.32);
+  color: var(--pos-due);
+}
+
+.btn-due:hover:not(:disabled) {
+  background: #F3D7D2;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.pill-accent {
+  background: var(--accent-soft);
+  color: var(--pos-navy);
+}
+
+.pill-sage {
+  background: var(--sage-soft);
+  color: var(--pos-sage);
+}
+
+.pill-due {
+  background: var(--due-soft);
+  color: var(--pos-due);
+}
+
+.pill-partial {
+  background: var(--partial-soft);
+  color: #936621;
+}
+
+/* Home Launcher 2x2 Bento Grid */
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 760px) {
+  .bento-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bento-card {
+  background: var(--pos-surface);
+  border: 1px solid var(--pos-border);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  box-shadow: var(--shadow);
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+  font-family: inherit;
+  color: var(--pos-charcoal);
+}
+
+.bento-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(26, 46, 64, 0.1);
+  border-color: var(--pos-sand);
+}
+
+/* Billing 2-column grid */
+.pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(390px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .pos-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 12px;
+}
+
+.sku-card {
+  border: 1px solid var(--pos-border);
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--pos-surface);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.sku-card:hover {
+  border-color: var(--pos-sand);
+  box-shadow: 0 6px 16px rgba(26, 46, 64, 0.08);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--pos-border);
+  font-size: 12px;
+}
+
+th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--pos-muted);
+  background: var(--bg-inset);
+}

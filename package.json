@@ -1,0 +1,27 @@
+{
+  "name": "bulk-grocery-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Complete Bulk Grocery B2B Demo Ecosystem (Customer App, Admin Portal, Super Admin CRM, Shared Backend)",
+  "scripts": {
+    "backend:dev": "npm --prefix demo_backend run dev",
+    "backend:build": "npm --prefix demo_backend run build",
+    "backend:migrate": "npm --prefix demo_backend run migrate",
+    "backend:seed": "npm --prefix demo_backend run seed",
+    "backend:reset": "npm --prefix demo_backend run reset",
+    "admin:dev": "npm --prefix admin_portal run dev",
+    "admin:build": "npm --prefix admin_portal run build",
+    "crm:dev": "npm --prefix super_admin_crm run dev",
+    "crm:build": "npm --prefix super_admin_crm run build",
+    "customer:start": "npm --prefix customer_app run start",
+    "test:unit": "npx vitest run tests/unit",
+    "test:integration": "npx vitest run tests/integration",
+    "test:e2e": "npx playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "supertest": "^7.0.0",
+    "@types/supertest": "^6.0.2",
+    "vitest": "^2.1.8"
+  }
+}

@@ -1,0 +1,871 @@
+import { v4 as uuidv4 } from 'uuid';
+import { getDb } from '../database/db';
+import { AppError } from './authService';
+import { recordAudit } from './auditService';
+import type { AuthenticatedUser } from '../middleware/auth';
+import type {
+  CollectDueInstallmentPayload,
+  CreateInvoicePayload,
+  ProcessReturnPayload,
+} from '../../../shared/types';
+
+function formatInrFromPaise(paise: number): string {
+  return `₹${(paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function generateInvoiceNumber(): string {
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `INV-${ymd}-${rand}`;
+}
+
+function assertActorInvoiceAccess(
+  actor: AuthenticatedUser,
+  invoice: { branch_id: string; godown_id: string; customer_id: string }
+) {
+  if (actor.role === 'STAFF' && actor.branchId && invoice.branch_id !== actor.branchId) {
+    throw new AppError(403, 'Access denied: invoice belongs to another branch');
+  }
+  if (actor.role === 'LOCATION_ADMIN' && actor.locationId && invoice.godown_id !== actor.locationId) {
+    throw new AppError(403, 'Access denied: invoice belongs to another godown');
+  }
+  if (actor.role === 'CUSTOMER' && invoice.customer_id !== actor.id) {
+    throw new AppError(403, 'Access denied: cannot view another customer invoice');
+  }
+}
+
+export function createInvoice(payload: CreateInvoicePayload, actor: AuthenticatedUser) {
+  const db = getDb();
+
+  if (actor.role === 'STAFF') {
+    if (!actor.branchId) {
+      throw new AppError(403, 'Staff user is not assigned to any branch');
+    }
+    if (payload.branchId !== actor.branchId) {
+      throw new AppError(403, 'Access denied: cannot create invoice for another branch');
+    }
+  } else if (actor.role === 'LOCATION_ADMIN' && actor.locationId && payload.godownId !== actor.locationId) {
+    throw new AppError(403, 'Access denied: cannot create invoice for another godown');
+  }
+
+  if (!payload.items || payload.items.length === 0) {
+    throw new AppError(400, 'Invoice must include at least one item');
+  }
+
+  let createdId = '';
+
+  db.transaction(() => {
+    const branch = db.prepare('SELECT id, name FROM branches WHERE id = ?').get(payload.branchId) as
+      | { id: string; name: string }
+      | undefined;
+    if (!branch) throw new AppError(404, 'Branch not found');
+
+    const godown = db.prepare('SELECT id, name FROM locations WHERE id = ?').get(payload.godownId) as
+      | { id: string; name: string }
+      | undefined;
+    if (!godown) throw new AppError(404, 'Godown not found');
+
+    const customer = db
+      .prepare('SELECT id, name, current_due_paise FROM users WHERE id = ?')
+      .get(payload.customerId) as { id: string; name: string; current_due_paise: number } | undefined;
+    if (!customer) throw new AppError(404, 'Customer not found');
+
+    const previousDuePaise = customer.current_due_paise ?? 0;
+    const isTaxEnabled = payload.isTaxEnabled ? 1 : 0;
+    const deliveryFeePaise = Math.max(0, Math.round(payload.deliveryFeePaise ?? 0));
+
+    let subtotalPaise = 0;
+    let totalTaxPaise = 0;
+
+    const preparedItems: Array<{
+      id: string;
+      productId: string;
+      itemRateId: string | null;
+      productName: string;
+      sku: string;
+      unitType: string;
+      isLoose: number;
+      qty: number;
+      qtyInBaseUnit: number;
+      unitPricePaise: number;
+      gstRatePercent: number;
+      taxAmountPaise: number;
+      lineTotalPaise: number;
+    }> = [];
+
+    for (const item of payload.items) {
+      if (!(item.qty > 0)) {
+        throw new AppError(400, 'Item quantity must be greater than 0');
+      }
+
+      const product = db
+        .prepare('SELECT id, name, sku FROM products WHERE id = ?')
+        .get(item.productId) as { id: string; name: string; sku: string } | undefined;
+      if (!product) {
+        throw new AppError(404, `Product ${item.productId} not found`);
+      }
+
+      let rateRow:
+        | {
+            id: string;
+            unit_type: string;
+            is_loose: number;
+            conversion_factor: number;
+            selling_price_paise: number;
+            gst_rate_percent: number;
+          }
+        | undefined;
+
+      if (item.itemRateId) {
+        rateRow = db
+          .prepare('SELECT * FROM item_rates WHERE id = ? AND product_id = ?')
+          .get(item.itemRateId, item.productId) as typeof rateRow;
+        if (!rateRow) {
+          throw new AppError(404, `Item rate ${item.itemRateId} not found for product ${product.sku}`);
+        }
+      }
+
+      const unitType = rateRow?.unit_type ?? item.unitType ?? 'BAG';
+      const isLoose = rateRow ? rateRow.is_loose : item.isLoose ? 1 : 0;
+      const conversionFactor = rateRow?.conversion_factor ?? item.conversionFactor ?? 1;
+      if (!(conversionFactor > 0)) {
+        throw new AppError(400, `Invalid conversion factor for ${product.sku}`);
+      }
+
+      const unitPricePaise = rateRow?.selling_price_paise ?? item.unitPricePaise;
+      if (unitPricePaise == null || unitPricePaise < 0) {
+        throw new AppError(400, `Valid unitPricePaise is required for ${product.sku}`);
+      }
+
+      const gstRatePercent = rateRow?.gst_rate_percent ?? item.gstRatePercent ?? 0;
+      const qtyInBaseUnit = Number((item.qty * conversionFactor).toFixed(4));
+      const lineSubtotalPaise = Math.round(item.qty * unitPricePaise);
+      const itemTaxPaise = isTaxEnabled
+        ? Math.round((lineSubtotalPaise * gstRatePercent) / 100)
+        : 0;
+      const lineTotalPaise = lineSubtotalPaise + itemTaxPaise;
+
+      subtotalPaise += lineSubtotalPaise;
+      totalTaxPaise += itemTaxPaise;
+
+      // Deduct qtyInBaseUnit from target godown stock
+      const inv = db
+        .prepare('SELECT id, godown_product_id, available_qty, reserved_qty FROM inventory WHERE location_id = ? AND product_id = ?')
+        .get(payload.godownId, item.productId) as
+        | { id: string; godown_product_id: string; available_qty: number; reserved_qty: number }
+        | undefined;
+
+      if (!inv) {
+        throw new AppError(400, `No inventory record for ${product.sku} at godown ${godown.name}`);
+      }
+      if (inv.available_qty < qtyInBaseUnit) {
+        throw new AppError(
+          400,
+          `Insufficient stock for ${product.name} (${product.sku}). Available: ${inv.available_qty}, requested: ${qtyInBaseUnit}`
+        );
+      }
+
+      const nextAvailable = Number((inv.available_qty - qtyInBaseUnit).toFixed(4));
+      db.prepare(`UPDATE inventory SET available_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(
+        nextAvailable,
+        inv.id
+      );
+
+      db.prepare(`
+        INSERT INTO stock_ledger (
+          id, location_id, godown_product_id, product_id, change_type,
+          delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+          reference_id, reason, actor_id
+        ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, NULL, ?, ?)
+      `).run(
+        uuidv4(),
+        payload.godownId,
+        inv.godown_product_id,
+        item.productId,
+        -qtyInBaseUnit,
+        nextAvailable,
+        inv.reserved_qty,
+        `POS invoice sale (${unitType})`,
+        actor.id
+      );
+
+      preparedItems.push({
+        id: uuidv4(),
+        productId: item.productId,
+        itemRateId: rateRow?.id ?? null,
+        productName: product.name,
+        sku: product.sku,
+        unitType,
+        isLoose,
+        qty: item.qty,
+        qtyInBaseUnit,
+        unitPricePaise,
+        gstRatePercent,
+        taxAmountPaise: itemTaxPaise,
+        lineTotalPaise,
+      });
+    }
+
+    const totalAmountPaise = subtotalPaise + deliveryFeePaise + totalTaxPaise;
+    const payments = payload.payments ?? [];
+    let paidAmountPaise = 0;
+
+    for (const p of payments) {
+      if (!(p.amountPaise > 0)) {
+        throw new AppError(400, 'Each payment amount must be greater than 0');
+      }
+      paidAmountPaise += Math.round(p.amountPaise);
+    }
+
+    if (paidAmountPaise > totalAmountPaise) {
+      throw new AppError(400, 'Total paid amount cannot exceed invoice total');
+    }
+
+    const dueAmountPaise = totalAmountPaise - paidAmountPaise;
+    const invoiceId = uuidv4();
+    const invoiceNumber = generateInvoiceNumber();
+
+    db.prepare(`
+      INSERT INTO invoices (
+        id, invoice_number, branch_id, godown_id, customer_id, created_by, booking_id,
+        order_type, subtotal_paise, delivery_fee_paise, is_tax_enabled, tax_amount_paise,
+        total_amount_paise, previous_due_paise, paid_amount_paise, due_amount_paise,
+        is_locked, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `).run(
+      invoiceId,
+      invoiceNumber,
+      payload.branchId,
+      payload.godownId,
+      payload.customerId,
+      actor.id,
+      payload.bookingId ?? null,
+      payload.orderType,
+      subtotalPaise,
+      deliveryFeePaise,
+      isTaxEnabled,
+      totalTaxPaise,
+      totalAmountPaise,
+      previousDuePaise,
+      paidAmountPaise,
+      dueAmountPaise,
+      payload.notes ?? null
+    );
+
+    const insertItemStmt = db.prepare(`
+      INSERT INTO invoice_items (
+        id, invoice_id, product_id, item_rate_id, product_name, sku, unit_type,
+        is_loose, qty, qty_in_base_unit, unit_price_paise, gst_rate_percent,
+        tax_amount_paise, line_total_paise
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const it of preparedItems) {
+      insertItemStmt.run(
+        it.id,
+        invoiceId,
+        it.productId,
+        it.itemRateId,
+        it.productName,
+        it.sku,
+        it.unitType,
+        it.isLoose,
+        it.qty,
+        it.qtyInBaseUnit,
+        it.unitPricePaise,
+        it.gstRatePercent,
+        it.taxAmountPaise,
+        it.lineTotalPaise
+      );
+    }
+
+    const insertPaymentStmt = db.prepare(`
+      INSERT INTO invoice_payments (
+        id, invoice_id, customer_id, collected_by, payment_mode, amount_paise,
+        is_due_collection, reference_no, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `);
+
+    for (const p of payments) {
+      insertPaymentStmt.run(
+        uuidv4(),
+        invoiceId,
+        payload.customerId,
+        actor.id,
+        p.paymentMode,
+        Math.round(p.amountPaise),
+        p.referenceNo ?? null,
+        p.notes ?? null
+      );
+    }
+
+    if (dueAmountPaise > 0) {
+      db.prepare(`UPDATE users SET current_due_paise = current_due_paise + ?, updated_at = datetime('now') WHERE id = ?`).run(
+        dueAmountPaise,
+        payload.customerId
+      );
+    }
+
+    recordAudit({
+      actorId: actor.id,
+      actorRole: actor.role,
+      locationId: payload.godownId,
+      action: 'INVOICE_CREATED',
+      entityType: 'INVOICE',
+      entityId: invoiceId,
+      details: `Created ${invoiceNumber} for ${customer.name} · Total ${formatInrFromPaise(
+        totalAmountPaise
+      )}, Paid ${formatInrFromPaise(paidAmountPaise)}, Due ${formatInrFromPaise(dueAmountPaise)}`,
+    });
+
+    createdId = invoiceId;
+  })();
+
+  return getInvoiceById(createdId, actor);
+}
+
+export function collectDueInstallment(
+  payload: CollectDueInstallmentPayload,
+  actor: AuthenticatedUser
+) {
+  const db = getDb();
+
+  if (!(payload.amountPaise > 0)) {
+    throw new AppError(400, 'Installment amount must be greater than 0');
+  }
+
+  const amountPaise = Math.round(payload.amountPaise);
+
+  db.transaction(() => {
+    const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(payload.invoiceId) as
+      | {
+          id: string;
+          invoice_number: string;
+          branch_id: string;
+          godown_id: string;
+          customer_id: string;
+          paid_amount_paise: number;
+          due_amount_paise: number;
+        }
+      | undefined;
+
+    if (!invoice) throw new AppError(404, 'Invoice not found');
+    assertActorInvoiceAccess(actor, invoice);
+
+    if (payload.customerId && payload.customerId !== invoice.customer_id) {
+      throw new AppError(400, 'Customer ID does not match invoice customer');
+    }
+
+    if (amountPaise > invoice.due_amount_paise) {
+      throw new AppError(
+        400,
+        `Installment (${formatInrFromPaise(amountPaise)}) exceeds remaining due (${formatInrFromPaise(
+          invoice.due_amount_paise
+        )})`
+      );
+    }
+
+    db.prepare(`
+      INSERT INTO invoice_payments (
+        id, invoice_id, customer_id, collected_by, payment_mode, amount_paise,
+        is_due_collection, reference_no, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(
+      uuidv4(),
+      invoice.id,
+      invoice.customer_id,
+      actor.id,
+      payload.paymentMode,
+      amountPaise,
+      payload.referenceNo ?? null,
+      payload.notes ?? null
+    );
+
+    db.prepare(`
+      UPDATE invoices
+      SET paid_amount_paise = paid_amount_paise + ?,
+          due_amount_paise = due_amount_paise - ?,
+          updated_at = datetime('now')
+      WHERE id = ?
+    `).run(amountPaise, amountPaise, invoice.id);
+
+    db.prepare(`
+      UPDATE users
+      SET current_due_paise = MAX(0, current_due_paise - ?),
+          updated_at = datetime('now')
+      WHERE id = ?
+    `).run(amountPaise, invoice.customer_id);
+
+    recordAudit({
+      actorId: actor.id,
+      actorRole: actor.role,
+      locationId: invoice.godown_id,
+      action: 'INVOICE_DUE_COLLECTED',
+      entityType: 'INVOICE',
+      entityId: invoice.id,
+      details: `Collected ${formatInrFromPaise(amountPaise)} via ${payload.paymentMode} on ${invoice.invoice_number}`,
+    });
+  })();
+
+  return getInvoiceById(payload.invoiceId, actor);
+}
+
+export function processItemReturn(payload: ProcessReturnPayload, actor: AuthenticatedUser) {
+  const db = getDb();
+
+  if (!(payload.returnQty > 0)) {
+    throw new AppError(400, 'Return quantity must be greater than 0');
+  }
+  if (!payload.reason?.trim()) {
+    throw new AppError(400, 'Return reason is required');
+  }
+
+  let returnRecordId = '';
+
+  db.transaction(() => {
+    const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(payload.invoiceId) as
+      | {
+          id: string;
+          invoice_number: string;
+          branch_id: string;
+          godown_id: string;
+          customer_id: string;
+          due_amount_paise: number;
+        }
+      | undefined;
+
+    if (!invoice) throw new AppError(404, 'Invoice not found');
+    assertActorInvoiceAccess(actor, invoice);
+
+    const item = db
+      .prepare('SELECT * FROM invoice_items WHERE id = ? AND invoice_id = ?')
+      .get(payload.invoiceItemId, invoice.id) as
+      | {
+          id: string;
+          product_id: string;
+          product_name: string;
+          sku: string;
+          qty: number;
+          qty_in_base_unit: number;
+          line_total_paise: number;
+        }
+      | undefined;
+
+    if (!item) throw new AppError(404, 'Invoice item not found');
+
+    const prevReturns = db
+      .prepare('SELECT COALESCE(SUM(return_qty), 0) AS returned_qty FROM invoice_returns WHERE invoice_item_id = ?')
+      .get(item.id) as { returned_qty: number };
+
+    const remainingQty = Number((item.qty - (prevReturns?.returned_qty ?? 0)).toFixed(4));
+    if (payload.returnQty > remainingQty) {
+      throw new AppError(
+        400,
+        `Return qty (${payload.returnQty}) exceeds remaining returnable qty (${remainingQty})`
+      );
+    }
+
+    const conversionFactor = item.qty_in_base_unit / item.qty;
+    const returnQtyBaseUnit = Number((payload.returnQty * conversionFactor).toFixed(4));
+    const returnValuePaise = Math.round((payload.returnQty / item.qty) * item.line_total_paise);
+
+    // Due-First Policy: settle outstanding due before issuing cash/UPI/store-credit refund
+    const dueDeductedPaise = Math.min(returnValuePaise, invoice.due_amount_paise);
+    const refundPaise = returnValuePaise - dueDeductedPaise;
+    const effectiveRefundMode = refundPaise > 0 ? payload.refundMode ?? 'CASH' : payload.refundMode ?? null;
+
+    returnRecordId = uuidv4();
+    db.prepare(`
+      INSERT INTO invoice_returns (
+        id, invoice_id, invoice_item_id, godown_id, customer_id, processed_by,
+        return_qty, return_qty_base_unit, return_value_paise, due_deducted_paise,
+        refund_paise, refund_mode, reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      returnRecordId,
+      invoice.id,
+      item.id,
+      invoice.godown_id,
+      invoice.customer_id,
+      actor.id,
+      payload.returnQty,
+      returnQtyBaseUnit,
+      returnValuePaise,
+      dueDeductedPaise,
+      refundPaise,
+      effectiveRefundMode,
+      payload.reason.trim()
+    );
+
+    // Restore returned stock to target godown
+    const inv = db
+      .prepare('SELECT id, godown_product_id, available_qty, reserved_qty FROM inventory WHERE location_id = ? AND product_id = ?')
+      .get(invoice.godown_id, item.product_id) as
+      | { id: string; godown_product_id: string; available_qty: number; reserved_qty: number }
+      | undefined;
+
+    if (inv) {
+      const nextAvailable = Number((inv.available_qty + returnQtyBaseUnit).toFixed(4));
+      db.prepare(`UPDATE inventory SET available_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(
+        nextAvailable,
+        inv.id
+      );
+
+      db.prepare(`
+        INSERT INTO stock_ledger (
+          id, location_id, godown_product_id, product_id, change_type,
+          delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+          reference_id, reason, actor_id
+        ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?)
+      `).run(
+        uuidv4(),
+        invoice.godown_id,
+        inv.godown_product_id,
+        item.product_id,
+        returnQtyBaseUnit,
+        nextAvailable,
+        inv.reserved_qty,
+        returnRecordId,
+        `Return on ${invoice.invoice_number}: ${payload.reason.trim()}`,
+        actor.id
+      );
+    }
+
+    if (dueDeductedPaise > 0) {
+      db.prepare(`
+        UPDATE invoices
+        SET due_amount_paise = MAX(0, due_amount_paise - ?),
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(dueDeductedPaise, invoice.id);
+
+      db.prepare(`
+        UPDATE users
+        SET current_due_paise = MAX(0, current_due_paise - ?),
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(dueDeductedPaise, invoice.customer_id);
+    }
+
+    recordAudit({
+      actorId: actor.id,
+      actorRole: actor.role,
+      locationId: invoice.godown_id,
+      action: 'INVOICE_ITEM_RETURNED',
+      entityType: 'INVOICE',
+      entityId: invoice.id,
+      details: `Returned ${payload.returnQty} × ${item.product_name} on ${invoice.invoice_number} · Value ${formatInrFromPaise(
+        returnValuePaise
+      )}, Due deducted ${formatInrFromPaise(dueDeductedPaise)}, Refund ${formatInrFromPaise(refundPaise)}`,
+    });
+  })();
+
+  return getInvoiceById(payload.invoiceId, actor);
+}
+
+export function listInvoices(
+  filters: { branchId?: string; godownId?: string; customerId?: string },
+  actor: AuthenticatedUser
+) {
+  const db = getDb();
+  const conditions: string[] = [];
+  const params: any[] = [];
+
+  if (actor.role === 'STAFF') {
+    if (!actor.branchId) throw new AppError(403, 'Staff user is not assigned to any branch');
+    conditions.push('i.branch_id = ?');
+    params.push(actor.branchId);
+  } else if (actor.role === 'LOCATION_ADMIN') {
+    if (!actor.locationId) throw new AppError(403, 'Admin is not assigned to any location');
+    conditions.push('i.godown_id = ?');
+    params.push(actor.locationId);
+  } else if (actor.role === 'CUSTOMER') {
+    conditions.push('i.customer_id = ?');
+    params.push(actor.id);
+  } else {
+    if (filters.branchId) {
+      conditions.push('i.branch_id = ?');
+      params.push(filters.branchId);
+    }
+    if (filters.godownId) {
+      conditions.push('i.godown_id = ?');
+      params.push(filters.godownId);
+    }
+    if (filters.customerId) {
+      conditions.push('i.customer_id = ?');
+      params.push(filters.customerId);
+    }
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return db
+    .prepare(`
+      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone
+      FROM invoices i
+      JOIN branches b ON b.id = i.branch_id
+      JOIN locations l ON l.id = i.godown_id
+      JOIN users u ON u.id = i.customer_id
+      ${where}
+      ORDER BY i.created_at DESC
+    `)
+    .all(...params);
+}
+
+export function getInvoiceById(invoiceId: string, actor: AuthenticatedUser) {
+  const db = getDb();
+  const invoice = db
+    .prepare(`
+      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone
+      FROM invoices i
+      JOIN branches b ON b.id = i.branch_id
+      JOIN locations l ON l.id = i.godown_id
+      JOIN users u ON u.id = i.customer_id
+      WHERE i.id = ?
+    `)
+    .get(invoiceId) as any;
+
+  if (!invoice) throw new AppError(404, 'Invoice not found');
+  assertActorInvoiceAccess(actor, invoice);
+
+  const items = db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ?').all(invoiceId);
+  const payments = db
+    .prepare('SELECT * FROM invoice_payments WHERE invoice_id = ? ORDER BY created_at ASC')
+    .all(invoiceId);
+  const returns = db
+    .prepare('SELECT * FROM invoice_returns WHERE invoice_id = ? ORDER BY created_at ASC')
+    .all(invoiceId);
+
+  return { ...invoice, items, payments, returns };
+}
+
+export function getPosContext(actor: AuthenticatedUser) {
+  const db = getDb();
+
+  let branch: any = null;
+  if (actor.branchId) {
+    branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(actor.branchId);
+  }
+  if (!branch && actor.role !== 'STAFF') {
+    branch = db.prepare('SELECT * FROM branches WHERE is_active = 1 ORDER BY created_at ASC LIMIT 1').get();
+  }
+  if (!branch) {
+    if (actor.role === 'STAFF') {
+      throw new AppError(403, 'Staff user is not assigned to any branch');
+    }
+    branch = {
+      id: 'branch_default',
+      code: 'BR-MAIN',
+      name: 'Main Wholesale Branch',
+      address: 'Kolkata',
+      city: 'Kolkata',
+      pincode: '700001',
+      gstin: null,
+      is_active: 1,
+    };
+  }
+
+  let godowns = db
+    .prepare('SELECT * FROM locations WHERE branch_id = ? AND is_active = 1 ORDER BY name ASC')
+    .all(branch.id) as any[];
+  if (godowns.length === 0) {
+    godowns = db.prepare('SELECT * FROM locations WHERE is_active = 1 ORDER BY name ASC').all() as any[];
+  }
+
+  const categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC').all() as any[];
+
+  const products = db
+    .prepare('SELECT * FROM products WHERE is_active = 1 ORDER BY name ASC')
+    .all() as any[];
+
+  const itemRates = db.prepare('SELECT * FROM item_rates WHERE is_active = 1').all() as any[];
+  const ratesByProduct = new Map<string, any[]>();
+  for (const r of itemRates) {
+    const arr = ratesByProduct.get(r.product_id) ?? [];
+    arr.push({
+      id: r.id,
+      productId: r.product_id,
+      unitType: r.unit_type,
+      isLoose: r.is_loose === 1,
+      baseUnit: r.base_unit,
+      conversionFactor: r.conversion_factor,
+      sellingPricePaise: r.selling_price_paise,
+      hsnCode: r.hsn_code,
+      gstRatePercent: r.gst_rate_percent,
+      isActive: r.is_active === 1,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    });
+    ratesByProduct.set(r.product_id, arr);
+  }
+
+  const gpRows = db
+    .prepare('SELECT * FROM godown_products WHERE is_enabled = 1')
+    .all() as any[];
+  const fallbackRateByProduct = new Map<string, any>();
+  for (const gp of gpRows) {
+    if (!fallbackRateByProduct.has(gp.product_id)) {
+      const unitUpper = String(gp.sales_unit || 'BAG').toUpperCase();
+      const unitType = ['BOX', 'BAG', 'KG', 'G', 'LITER', 'ML', 'PIECE'].includes(unitUpper)
+        ? unitUpper
+        : 'BAG';
+      fallbackRateByProduct.set(gp.product_id, {
+        id: null,
+        productId: gp.product_id,
+        unitType,
+        isLoose: unitType === 'KG' || unitType === 'G' || unitType === 'LITER' || unitType === 'ML',
+        baseUnit: gp.base_unit === 'L' ? 'liter' : 'kg',
+        conversionFactor: Number((gp.conversion_factor_millis / 1000).toFixed(4)) || 1,
+        sellingPricePaise: gp.rate_paise,
+        hsnCode: null,
+        gstRatePercent: 0,
+        isActive: true,
+      });
+    }
+  }
+
+  const invRows = db.prepare('SELECT location_id, product_id, available_qty FROM inventory').all() as any[];
+  const stockMap = new Map<string, Record<string, number>>();
+  for (const inv of invRows) {
+    const rec = stockMap.get(inv.product_id) ?? {};
+    rec[inv.location_id] = inv.available_qty;
+    stockMap.set(inv.product_id, rec);
+  }
+
+  const customers = db
+    .prepare(`
+      SELECT u.id, u.name, u.phone, u.customer_type, u.credit_limit_paise, u.current_due_paise,
+             c.shop_name, c.owner_name, c.gstin
+      FROM users u
+      LEFT JOIN customers c ON c.user_id = u.id
+      WHERE u.role = 'CUSTOMER' AND u.is_active = 1
+      ORDER BY u.name ASC
+    `)
+    .all() as any[];
+
+  return {
+    branch: {
+      id: branch.id,
+      code: branch.code,
+      name: branch.name,
+      address: branch.address,
+      city: branch.city,
+      pincode: branch.pincode,
+      gstin: branch.gstin ?? null,
+      isActive: branch.is_active === 1,
+      createdAt: branch.created_at ?? new Date().toISOString(),
+    },
+    godowns: godowns.map((g) => ({
+      id: g.id,
+      name: g.name,
+      code: g.code,
+      address: g.address,
+      branchId: g.branch_id ?? branch.id,
+    })),
+    categories: categories.map((c) => ({
+      id: c.id,
+      name: c.name,
+      slug: c.slug,
+      sortOrder: c.sort_order,
+    })),
+    products: products.map((p) => {
+      const configuredRates = ratesByProduct.get(p.id) ?? [];
+      const fallback = fallbackRateByProduct.get(p.id);
+      return {
+        id: p.id,
+        sku: p.sku,
+        name: p.name,
+        categoryId: p.category_id,
+        baseUnit: p.base_unit,
+        rates: configuredRates.length > 0 ? configuredRates : fallback ? [fallback] : [],
+        stockByGodown: stockMap.get(p.id) ?? {},
+      };
+    }),
+    customers: customers.map((c) => ({
+      id: c.id,
+      name: c.name,
+      phone: c.phone,
+      shopName: c.shop_name || c.name,
+      ownerName: c.owner_name || c.name,
+      gstin: c.gstin ?? null,
+      customerType: c.customer_type || 'DAILY',
+      creditLimitPaise: c.credit_limit_paise ?? 0,
+      currentDuePaise: c.current_due_paise ?? 0,
+    })),
+  };
+}
+
+export function getCustomerDueSummary(actor: AuthenticatedUser) {
+  const db = getDb();
+  const invConditions = ['i.due_amount_paise > 0'];
+  const invParams: any[] = [];
+
+  if (actor.role === 'STAFF') {
+    if (!actor.branchId) throw new AppError(403, 'Staff user is not assigned to any branch');
+    invConditions.push('i.branch_id = ?');
+    invParams.push(actor.branchId);
+  } else if (actor.role === 'LOCATION_ADMIN') {
+    if (!actor.locationId) throw new AppError(403, 'Admin is not assigned to any location');
+    invConditions.push('i.godown_id = ?');
+    invParams.push(actor.locationId);
+  }
+
+  const openInvoices = db
+    .prepare(`
+      SELECT i.id, i.invoice_number, i.customer_id, i.total_amount_paise, i.paid_amount_paise,
+             i.due_amount_paise, i.created_at, i.order_type
+      FROM invoices i
+      WHERE ${invConditions.join(' AND ')}
+      ORDER BY i.created_at ASC
+    `)
+    .all(...invParams) as any[];
+
+  const invoicesByCustomer = new Map<string, any[]>();
+  for (const inv of openInvoices) {
+    const arr = invoicesByCustomer.get(inv.customer_id) ?? [];
+    arr.push({
+      id: inv.id,
+      invoiceNumber: inv.invoice_number,
+      totalAmountPaise: inv.total_amount_paise,
+      paidAmountPaise: inv.paid_amount_paise,
+      dueAmountPaise: inv.due_amount_paise,
+      orderType: inv.order_type,
+      createdAt: inv.created_at,
+    });
+    invoicesByCustomer.set(inv.customer_id, arr);
+  }
+
+  const customerRows = db
+    .prepare(`
+      SELECT u.id, u.name, u.phone, u.customer_type, u.credit_limit_paise, u.current_due_paise,
+             c.shop_name, c.owner_name
+      FROM users u
+      LEFT JOIN customers c ON c.user_id = u.id
+      WHERE u.role = 'CUSTOMER' AND u.is_active = 1 AND u.current_due_paise > 0
+      ORDER BY u.current_due_paise DESC, u.name ASC
+    `)
+    .all() as any[];
+
+  return customerRows
+    .map((c) => {
+      const open = invoicesByCustomer.get(c.id) ?? [];
+      return {
+        customerId: c.id,
+        name: c.name,
+        phone: c.phone,
+        shopName: c.shop_name || c.name,
+        ownerName: c.owner_name || c.name,
+        customerType: (c.customer_type || 'DAILY') as 'DAILY' | 'MONTHLY',
+        creditLimitPaise: c.credit_limit_paise ?? 0,
+        currentDuePaise: c.current_due_paise ?? 0,
+        openDueInvoicesCount: open.length,
+        openInvoices: open,
+      };
+    })
+    .filter((c) => actor.role === 'SUPER_ADMIN' || c.openDueInvoicesCount > 0 || c.currentDuePaise > 0);
+}

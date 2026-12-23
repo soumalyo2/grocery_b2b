@@ -1,0 +1,34 @@
+node_modules/
+dist/
+build/
+.expo/
+.env
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+playwright-report/
+test-results/
+coverage/
+.DS_Store
+Thumbs.db
+
+# Android signing keys
+*.keystore
+*.jks
+
+# Generated Android files
+**/.kotlin/
+**/build/
+**/.gradle/
+
+# Generated TypeScript files
+*.tsbuildinfo
+
+# Dependencies and secrets
+node_modules/
+.env
+.env.*
+!.env.example
