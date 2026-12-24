@@ -357,7 +357,7 @@ export function cancelTruckLoad(truckId: string, reason: string, actorId: string
 
 function sanitizeAllocationForRole(row: any, role: UserRole) {
   const isSuper = role === 'SUPER_ADMIN';
-  const isStaff = role === 'GODOWN_STAFF';
+  const isStaff = role === 'GODOWN_STAFF' || role === 'STAFF';
   const isBlindLocked = Boolean(row.is_blind_count) && isStaff && !['RECEIVED', 'DISCREPANCY', 'REFUSED'].includes(row.status);
 
   const base: any = {
@@ -648,7 +648,7 @@ export function listHubAllocations(filters: {
     conditions.push('ta.status = ?');
     params.push(filters.status);
   }
-  if (filters.role === 'GODOWN_STAFF' && filters.staffUserId) {
+  if ((filters.role === 'GODOWN_STAFF' || filters.role === 'STAFF') && filters.staffUserId) {
     conditions.push(`(ta.lead_staff_id = ? OR EXISTS (SELECT 1 FROM allocation_assignees aa WHERE aa.allocation_id = ta.id AND aa.user_id = ? AND aa.unassigned_at IS NULL))`);
     params.push(filters.staffUserId, filters.staffUserId);
   }
@@ -818,7 +818,9 @@ export function assignAllocationStaff(input: {
     godownId = alloc.godown_id;
 
     const lead = db
-      .prepare("SELECT id, location_id, is_active FROM users WHERE id = ? AND role = 'GODOWN_STAFF'")
+      .prepare(
+        "SELECT id, location_id, is_active FROM users WHERE id = ? AND (role = 'GODOWN_STAFF' OR (role = 'STAFF' AND COALESCE(can_receive_trucks, 0) = 1))"
+      )
       .get(input.leadStaffId) as { id: string; location_id: string; is_active: number } | undefined;
     if (!lead || lead.location_id !== alloc.godown_id || lead.is_active !== 1) {
       throw new AppError(400, 'Lead staff must be an active Godown Staff member in the same hub');
@@ -871,7 +873,7 @@ export function startUnloading(allocationId: string, scopedGodownId: string | nu
 
   db.transaction(() => {
     const alloc = getScopedAllocationOrThrow(allocationId, scopedGodownId);
-    if (actorRole === 'GODOWN_STAFF') {
+    if (actorRole === 'GODOWN_STAFF' || actorRole === 'STAFF') {
       const assigned =
         alloc.lead_staff_id === actorId ||
         Boolean(

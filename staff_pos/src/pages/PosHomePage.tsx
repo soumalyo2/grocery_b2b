@@ -1,403 +1,315 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowRight,
-  Banknote,
-  FileText,
-  Printer,
-  RotateCcw,
-  ShoppingCart,
-  Truck,
-} from 'lucide-react';
-import {
-  formatPaise,
-  staffPosApi,
-  type CustomerDueSummaryItem,
-  type InvoiceRecord,
-} from '../services/api';
-import { printPosInvoice } from '../utils/printBill';
+import { useState } from 'react';
+import { Banknote, FileText, Printer, ShoppingCart, Truck } from 'lucide-react';
+import { fmtDateTwoLine, fmtInrPaise, ORDER_TYPE_LABELS } from '../utils/formatters';
+import { ModalCard } from '../components/ModalCard';
+import { printThermalBill } from '../utils/printBill';
+import { staffPosApi } from '../services/api';
+import type { UserDto } from '../../../shared/types';
 
-export type PosLauncherAction = 'walk_in' | 'delivery' | 'dues' | 'invoices';
-
-interface PosHomePageProps {
-  token: string;
-  staffName: string;
-  godownLabel?: string;
-  onNavigate: (action: PosLauncherAction) => void;
-}
-
-function getIstDateKey(isoOrDate: string | Date): string {
-  const d = typeof isoOrDate === 'string'
-    ? new Date(isoOrDate.includes('T') ? isoOrDate : isoOrDate.replace(' ', 'T') + 'Z')
-    : isoOrDate;
-  if (Number.isNaN(d.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d);
-}
+export type PosLauncherAction = 'walk_in' | 'truck_receiving' | 'dues' | 'invoices';
 
 export function PosHomePage({
   token,
-  staffName,
-  godownLabel,
+  user,
+  godownName,
+  godownCode,
+  todayBillsCount,
+  todayCollectionPaise,
+  pendingDueAccountsCount,
+  assignedTrucksCount,
+  recentBills,
   onNavigate,
-}: PosHomePageProps) {
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
-  const [dueCustomers, setDueCustomers] = useState<CustomerDueSummaryItem[]>([]);
-  const [loading, setLoading] = useState(true);
+}: {
+  token: string;
+  user: UserDto;
+  godownName: string;
+  godownCode: string;
+  todayBillsCount: number;
+  todayCollectionPaise: number;
+  pendingDueAccountsCount: number;
+  assignedTrucksCount: number;
+  recentBills: any[];
+  onNavigate: (action: PosLauncherAction) => void;
+}) {
+  const [previewInvoice, setPreviewInvoice] = useState<any | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    Promise.all([
-      staffPosApi.listInvoices(token).catch(() => ({ invoices: [] as InvoiceRecord[] })),
-      staffPosApi.getDueSummary(token).catch(() => ({ customers: [] as CustomerDueSummaryItem[] })),
-    ])
-      .then(([invRes, dueRes]) => {
-        if (!active) return;
-        setInvoices(invRes.invoices);
-        setDueCustomers(dueRes.customers.filter((c) => c.currentDuePaise > 0));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [token]);
+  const canBill = user.canBillPos !== false && user.role !== 'GODOWN_STAFF';
+  const canCollect = user.canCollectDue !== false && user.role !== 'GODOWN_STAFF';
+  const canReceive = Boolean(user.canReceiveTrucks) || user.role === 'GODOWN_STAFF' || user.role === 'SUPER_ADMIN' || user.role === 'LOCATION_ADMIN';
 
-  const stats = useMemo(() => {
-    const todayKey = getIstDateKey(new Date());
-    const todaysInvoices = invoices.filter((inv) => getIstDateKey(inv.created_at) === todayKey);
-    const todaysCollectionPaise = todaysInvoices.reduce(
-      (sum, inv) => sum + (inv.paid_amount_paise || 0),
-      0
-    );
-    const totalPendingDuePaise = dueCustomers.reduce(
-      (sum, c) => sum + (c.currentDuePaise || 0),
-      0
-    );
-    return {
-      todaysBillsCount: todaysInvoices.length,
-      todaysCollectionPaise,
-      pendingDuesCount: dueCustomers.length,
-      totalPendingDuePaise,
-    };
-  }, [invoices, dueCustomers]);
-
-  const recentBills = useMemo(() => invoices.slice(0, 4), [invoices]);
-
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-
-  const cards = [
-    {
-      id: 'walk_in' as const,
-      title: 'New Walk-In Bill',
-      helper: 'Fast counter checkout with visual SKU picker, split Cash/UPI, lock & print.',
-      accent: 'var(--pos-navy)',
-      softBg: 'rgba(26, 46, 64, 0.08)',
-      icon: <ShoppingCart size={24} color="#FFFFFF" />,
-      badge: null,
-    },
-    {
-      id: 'delivery' as const,
-      title: 'Delivery Order',
-      helper: 'Opens counter billing pre-set to DELIVERY mode with delivery fee input.',
-      accent: 'var(--pos-ochre)',
-      softBg: 'rgba(200, 146, 65, 0.14)',
-      icon: <Truck size={24} color="#FFFFFF" />,
-      badge: null,
-    },
-    {
-      id: 'dues' as const,
-      title: 'Collect Due',
-      helper: 'Customer lookup, Previous Due snapshot, partial Cash/UPI installment & receipt print.',
-      accent: 'var(--pos-due)',
-      softBg: 'rgba(180, 67, 50, 0.12)',
-      icon: <Banknote size={24} color="#FFFFFF" />,
-      badge:
-        stats.pendingDuesCount > 0
-          ? `${stats.pendingDuesCount} pending`
-          : null,
-    },
-    {
-      id: 'invoices' as const,
-      title: 'Recent Bills & Returns',
-      helper: 'Lookup locked invoices to reprint receipts or process full/partial returns with restock.',
-      accent: 'var(--pos-steel)',
-      softBg: 'rgba(75, 107, 136, 0.12)',
-      icon: <RotateCcw size={24} color="#FFFFFF" />,
-      badge: null,
-    },
-  ];
+  const openReprint = async (billId: string) => {
+    try {
+      const res = await staffPosApi.getInvoice(token, billId);
+      setPreviewInvoice(res.invoice);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* COMPACT NAVY HERO STRIP */}
-      <section
+    <div style={{ display: 'grid', gap: 18 }}>
+      {/* Hero Banner */}
+      <div
+        className="card"
         style={{
-          background: 'var(--pos-navy)',
+          background: 'linear-gradient(135deg, #1A2E40 0%, #26425A 100%)',
           color: '#FFFFFF',
-          borderRadius: 18,
-          padding: '20px 24px',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          padding: '22px 24px',
+          display: 'grid',
           gap: 16,
-          boxShadow: '0 8px 24px rgba(26, 46, 64, 0.16)',
+          border: 'none',
         }}
       >
-        <div>
-          <div
-            style={{
-              fontSize: 11,
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              color: 'var(--pos-sand)',
-              fontWeight: 700,
-              marginBottom: 4,
-            }}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 12, color: '#DECBB7', fontWeight: 700, letterSpacing: '0.04em' }}>
+              {godownName.toUpperCase()} · {godownCode}
+            </div>
+            <h1 style={{ margin: '4px 0 0', fontSize: 22, fontWeight: 800 }}>
+              Welcome back, {user.name}
+            </h1>
+          </div>
+          <span
+            className="pill"
+            style={{ background: 'rgba(255,255,255,0.14)', color: '#FFFFFF', fontWeight: 700 }}
           >
-            SHIFT COMMAND LAUNCHER {godownLabel ? `· ${godownLabel}` : ''}
-          </div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>
-            {greeting}, {staffName}
-          </div>
-          <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.72)', marginTop: 3 }}>
-            Select a task card below or use the top navigation bar to switch views.
-          </div>
+            {user.staffCode || (user.role === 'GODOWN_STAFF' ? 'Godown Staff' : 'Counter Staff')}
+          </span>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 12,
-          }}
-          className="tabular"
-        >
-          <div
-            style={{
-              background: 'rgba(255,255,255,0.08)',
-              border: '1px solid rgba(255,255,255,0.14)',
-              borderRadius: 12,
-              padding: '10px 16px',
-              minWidth: 132,
-            }}
-          >
-            <div style={{ fontSize: 10, color: 'var(--pos-sand)', fontWeight: 600 }}>
-              TODAY&apos;S BILLS
-            </div>
-            <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>
-              {loading ? '—' : stats.todaysBillsCount}
-            </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+          <div style={{ background: 'rgba(255,255,255,0.1)', borderRadius: 10, padding: '10px 14px' }}>
+            <div style={{ fontSize: 11, color: '#CBD5E1', fontWeight: 600 }}>TODAY'S BILLS</div>
+            <div className="tabular" style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{todayBillsCount}</div>
           </div>
-
-          <div
-            style={{
-              background: 'rgba(93, 114, 96, 0.28)',
-              border: '1px solid rgba(93, 114, 96, 0.55)',
-              borderRadius: 12,
-              padding: '10px 16px',
-              minWidth: 165,
-            }}
-          >
-            <div style={{ fontSize: 10, color: '#CDE0CF', fontWeight: 600 }}>
-              TODAY&apos;S COLLECTION
-            </div>
-            <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>
-              {loading ? '—' : formatPaise(stats.todaysCollectionPaise)}
-            </div>
+          <div style={{ background: 'rgba(255,255,255,0.1)', borderRadius: 10, padding: '10px 14px' }}>
+            <div style={{ fontSize: 11, color: '#CBD5E1', fontWeight: 600 }}>TODAY'S COLLECTION</div>
+            <div className="tabular" style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{fmtInrPaise(todayCollectionPaise)}</div>
           </div>
-
-          <div
-            style={{
-              background: 'rgba(180, 67, 50, 0.26)',
-              border: '1px solid rgba(180, 67, 50, 0.55)',
-              borderRadius: 12,
-              padding: '10px 16px',
-              minWidth: 155,
-            }}
-          >
-            <div style={{ fontSize: 10, color: '#F7C9C2', fontWeight: 600 }}>
-              PENDING DUES
-            </div>
-            <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>
-              {loading ? '—' : `${stats.pendingDuesCount} accts`}
-            </div>
+          <div style={{ background: 'rgba(255,255,255,0.1)', borderRadius: 10, padding: '10px 14px' }}>
+            <div style={{ fontSize: 11, color: '#CBD5E1', fontWeight: 600 }}>PENDING DUES</div>
+            <div className="tabular" style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{pendingDueAccountsCount} accts</div>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.1)', borderRadius: 10, padding: '10px 14px' }}>
+            <div style={{ fontSize: 11, color: '#CBD5E1', fontWeight: 600 }}>ASSIGNED TRUCKS</div>
+            <div className="tabular" style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{assignedTrucksCount} tasks</div>
           </div>
         </div>
-      </section>
+      </div>
 
-      {/* 2x2 BIG BENTO ACTION CARDS */}
-      <section className="bento-grid">
-        {cards.map((card) => (
+      {/* 2x2 Launcher Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>
+        {canBill && (
           <button
-            key={card.id}
             type="button"
-            className="bento-card"
-            onClick={() => onNavigate(card.id)}
+            className="card"
+            onClick={() => onNavigate('walk_in')}
             style={{
-              borderTop: `4px solid ${card.accent}`,
-              minHeight: 152,
+              padding: 20,
+              textAlign: 'left',
+              cursor: 'pointer',
+              display: 'flex',
+              gap: 14,
+              alignItems: 'flex-start',
+              borderLeft: '5px solid #1A2E40',
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                justifyContent: 'space-between',
-                gap: 12,
-                width: '100%',
-              }}
-            >
-              <div
-                style={{
-                  width: 50,
-                  height: 50,
-                  borderRadius: 14,
-                  background: card.accent,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                  boxShadow: '0 4px 12px rgba(26, 46, 64, 0.16)',
-                }}
-              >
-                {card.icon}
+            <div style={{ width: 44, height: 44, borderRadius: 12, background: '#1A2E40', color: '#FFFFFF', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <ShoppingCart size={20} />
+            </div>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 800 }}>New Walk-In Bill</div>
+              <div style={{ fontSize: 12.5, color: 'var(--pos-muted)', marginTop: 4 }}>
+                Fast counter checkout with visual SKU picker, split Cash/UPI, lock &amp; print.
               </div>
+            </div>
+          </button>
+        )}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {card.badge && (
-                  <span
-                    className="pill pill-due tabular"
-                    style={{ fontSize: 11, fontWeight: 700 }}
-                  >
-                    {card.badge}
+        {canReceive && (
+          <button
+            type="button"
+            className="card"
+            onClick={() => onNavigate('truck_receiving')}
+            style={{
+              padding: 20,
+              textAlign: 'left',
+              cursor: 'pointer',
+              display: 'flex',
+              gap: 14,
+              alignItems: 'flex-start',
+              borderLeft: '5px solid #C89241',
+            }}
+          >
+            <div style={{ width: 44, height: 44, borderRadius: 12, background: '#C89241', color: '#FFFFFF', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <Truck size={20} />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontSize: 16, fontWeight: 800 }}>Truck Receiving</span>
+                {assignedTrucksCount > 0 && (
+                  <span className="pill" style={{ background: '#FBF2E4', color: '#9A5D08', fontWeight: 800 }}>
+                    {assignedTrucksCount} Pending
                   </span>
                 )}
-                <span
-                  style={{
-                    background: card.softBg,
-                    color: card.accent,
-                    borderRadius: 8,
-                    padding: '5px 10px',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  Open
-                  <ArrowRight size={13} />
-                </span>
               </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 6 }}>
-                {card.title}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--pos-muted)', lineHeight: 1.5 }}>
-                {card.helper}
+              <div style={{ fontSize: 12.5, color: 'var(--pos-muted)', marginTop: 4 }}>
+                Open assigned unloading tasks, blind counts, and photo evidence uploads.
               </div>
             </div>
           </button>
-        ))}
-      </section>
+        )}
 
-      {/* RECENT BILLS TICKER */}
-      <section className="card" style={{ padding: '14px 18px' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 10,
-            gap: 10,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
-            <FileText size={15} color="var(--pos-steel)" />
-            Recent Locked Bills
-          </div>
+        {canCollect && (
           <button
             type="button"
-            className="btn btn-soft"
-            style={{ padding: '5px 10px', fontSize: 11 }}
-            onClick={() => onNavigate('invoices')}
-          >
-            View All
-          </button>
-        </div>
-
-        {recentBills.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--pos-muted)', padding: '6px 0' }}>
-            {loading ? 'Loading recent bills...' : 'No locked bills recorded yet today.'}
-          </div>
-        ) : (
-          <div
+            className="card"
+            onClick={() => onNavigate('dues')}
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
-              gap: 10,
+              padding: 20,
+              textAlign: 'left',
+              cursor: 'pointer',
+              display: 'flex',
+              gap: 14,
+              alignItems: 'flex-start',
+              borderLeft: '5px solid #B44332',
             }}
           >
-            {recentBills.map((inv) => (
-              <div
-                key={inv.id}
-                style={{
-                  background: 'var(--pos-bg)',
-                  border: '1px solid var(--pos-border)',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div className="tabular" style={{ fontWeight: 800, fontSize: 12 }}>
-                    {inv.invoice_number}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      color: 'var(--pos-muted)',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {inv.customer_name || 'Walk-in'} ·{' '}
-                    <span className="tabular" style={{ fontWeight: 700, color: 'var(--pos-charcoal)' }}>
-                      {formatPaise(inv.total_amount_paise)}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '5px 9px', fontSize: 11, flexShrink: 0 }}
-                  onClick={() => printPosInvoice(inv)}
-                  title="Reprint Receipt"
-                >
-                  <Printer size={12} />
-                  Reprint
-                </button>
+            <div style={{ width: 44, height: 44, borderRadius: 12, background: '#B44332', color: '#FFFFFF', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <Banknote size={20} />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontSize: 16, fontWeight: 800 }}>Collect Due</span>
+                {pendingDueAccountsCount > 0 && (
+                  <span className="pill" style={{ background: '#F9E8E5', color: '#B44332', fontWeight: 800 }}>
+                    {pendingDueAccountsCount} Accounts
+                  </span>
+                )}
               </div>
-            ))}
-          </div>
+              <div style={{ fontSize: 12.5, color: 'var(--pos-muted)', marginTop: 4 }}>
+                Partial, full, or split Cash/UPI installments &amp; printable receipt.
+              </div>
+            </div>
+          </button>
         )}
-      </section>
+
+        {canBill && (
+          <button
+            type="button"
+            className="card"
+            onClick={() => onNavigate('invoices')}
+            style={{
+              padding: 20,
+              textAlign: 'left',
+              cursor: 'pointer',
+              display: 'flex',
+              gap: 14,
+              alignItems: 'flex-start',
+              borderLeft: '5px solid #4B6B88',
+            }}
+          >
+            <div style={{ width: 44, height: 44, borderRadius: 12, background: '#4B6B88', color: '#FFFFFF', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <FileText size={20} />
+            </div>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 800 }}>Recent Bills &amp; Returns</div>
+              <div style={{ fontSize: 12.5, color: 'var(--pos-muted)', marginTop: 4 }}>
+                Lookup locked invoices to reprint receipts or submit return requests for Hub Admin approval.
+              </div>
+            </div>
+          </button>
+        )}
+      </div>
+
+      {/* Recent Locked Bills Strip */}
+      {canBill && (
+        <div className="table-card">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--pos-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong style={{ fontSize: 14 }}>Recent Locked Bills ({godownCode})</strong>
+            <button type="button" className="btn btn-outline" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => onNavigate('invoices')}>
+              View All
+            </button>
+          </div>
+          <div className="table-scroll" style={{ maxHeight: 300 }}>
+            <table className="inv-table">
+              <thead>
+                <tr>
+                  <th>INVOICE NO.</th>
+                  <th>DATE &amp; TIME</th>
+                  <th>TYPE</th>
+                  <th>CUSTOMER</th>
+                  <th style={{ textAlign: 'right' }}>TOTAL</th>
+                  <th style={{ textAlign: 'right' }}>DUE</th>
+                  <th style={{ textAlign: 'right' }}>ACTION</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentBills.slice(0, 6).map((b) => {
+                  const dt = fmtDateTwoLine(b.created_at || b.createdAt);
+                  const due = b.due_amount_paise ?? b.dueAmountPaise ?? 0;
+                  const total = b.total_amount_paise ?? b.totalAmountPaise ?? 0;
+                  const invNo = b.invoice_number || b.invoiceNumber;
+                  const oType = b.order_type || b.orderType || 'WALK_IN';
+                  return (
+                    <tr key={b.id}>
+                      <td><span className="mono-id" style={{ fontWeight: 700 }}>{invNo}</span></td>
+                      <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                        <div>{dt.date}</div>
+                        <div style={{ fontSize: 11, color: 'var(--pos-muted)' }}>{dt.time}</div>
+                      </td>
+                      <td><span className="pill">{ORDER_TYPE_LABELS[oType] || oType}</span></td>
+                      <td>{b.customer_name || b.customerName || 'Walk-In'}</td>
+                      <td className="tabular" style={{ textAlign: 'right', fontWeight: 700 }}>{fmtInrPaise(total)}</td>
+                      <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, color: due > 0 ? '#B44332' : '#5D7260' }}>
+                        {fmtInrPaise(due)}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <button type="button" className="btn btn-outline" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => openReprint(b.id)}>
+                          <Printer size={13} /> Reprint
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {recentBills.length === 0 && (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: 24, color: 'var(--pos-muted)' }}>
+                      No bills recorded at {godownName} yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {previewInvoice && (
+        <ModalCard
+          open={true}
+          onClose={() => setPreviewInvoice(null)}
+          size="md"
+          title={`Invoice ${previewInvoice.invoice_number || previewInvoice.invoiceNumber}`}
+          subtitle={`${godownName} · ${fmtDateTwoLine(previewInvoice.created_at || previewInvoice.createdAt).date}`}
+          icon={<Printer size={18} />}
+          footerRight={
+            <>
+              <button type="button" className="btn btn-outline" onClick={() => setPreviewInvoice(null)}>Close</button>
+              <button type="button" className="btn btn-primary" onClick={() => printThermalBill(previewInvoice)}>
+                <Printer size={14} /> Print Thermal 80mm
+              </button>
+            </>
+          }
+        >
+          <div className="card" style={{ padding: 14, display: 'grid', gap: 8, fontSize: 13 }}>
+            <div><strong>Customer:</strong> {previewInvoice.customer_name || previewInvoice.customerName}</div>
+            <div><strong>Total:</strong> {fmtInrPaise(previewInvoice.total_amount_paise ?? previewInvoice.totalAmountPaise)}</div>
+            <div><strong>Paid:</strong> {fmtInrPaise(previewInvoice.paid_amount_paise ?? previewInvoice.paidAmountPaise)}</div>
+            <div><strong>Due:</strong> {fmtInrPaise(previewInvoice.due_amount_paise ?? previewInvoice.dueAmountPaise)}</div>
+          </div>
+        </ModalCard>
+      )}
     </div>
   );
 }

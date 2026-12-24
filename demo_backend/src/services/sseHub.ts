@@ -44,7 +44,7 @@ class SSEHub {
         continue;
       }
 
-      if (client.role === 'GODOWN_STAFF') {
+      if (client.role === 'GODOWN_STAFF' || client.role === 'STAFF') {
         if (event.locationId && event.locationId === client.locationId) {
           this.sendToClient(client, event);
         }

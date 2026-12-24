@@ -38,6 +38,10 @@ function mapUserRow(row: any): UserDto {
     shopName: row.shop_name ?? null,
     ownerName: row.owner_name ?? null,
     gstin: row.gstin ?? null,
+    staffCode: row.staff_code ?? null,
+    canBillPos: row.can_bill_pos !== 0,
+    canCollectDue: row.can_collect_due !== 0,
+    canReceiveTrucks: row.can_receive_trucks === 1 || row.role === 'GODOWN_STAFF',
     isActive: row.is_active === 1,
     createdAt: row.created_at,
   };

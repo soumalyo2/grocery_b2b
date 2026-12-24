@@ -34,7 +34,7 @@ const VALID_ENTITY_TYPES = new Set([
 uploadRouter.post(
   '/',
   authenticate,
-  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'GODOWN_STAFF'),
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'GODOWN_STAFF', 'STAFF'),
   upload.single('file'),
   (req, res, next) => {
     try {

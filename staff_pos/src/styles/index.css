@@ -45,9 +45,13 @@ body,
   min-height: 100vh;
   background: var(--pos-bg);
   color: var(--pos-charcoal);
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
+}
+
+.mono-id {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .tabular {
@@ -287,4 +291,197 @@ th {
   letter-spacing: 0.06em;
   color: var(--pos-muted);
   background: var(--bg-inset);
+}
+
+/* Hybrid Light / Dark / System Tokens + Opaque Sticky Headers + ModalCard */
+:root {
+  --pos-th-bg: #F3EDE4;
+  --pos-th-border: #DFD6C8;
+  --pos-th-text: #3A322A;
+}
+
+[data-theme="dark"] {
+  --pos-bg: #0F172A;
+  --pos-surface: #1E293B;
+  --pos-border: #334155;
+  --pos-charcoal: #F1F5F9;
+  --pos-muted: #94A3B8;
+  --bg-base: #0F172A;
+  --bg-raised: #1E293B;
+  --bg-inset: #162032;
+  --border: #334155;
+  --ink: #F1F5F9;
+  --ink-muted: #94A3B8;
+  --pos-th-bg: #1E293B;
+  --pos-th-border: #334155;
+  --pos-th-text: #E2E8F0;
+}
+
+[data-theme="dark"] .card,
+[data-theme="dark"] .table-card {
+  background-color: #1E293B;
+  border-color: #334155;
+  color: #F1F5F9;
+}
+
+[data-theme="dark"] .inv-table thead th,
+[data-theme="dark"] table thead th {
+  background-color: #1E293B !important;
+  color: #E2E8F0 !important;
+  border-bottom: 1px solid #334155 !important;
+}
+
+.table-card {
+  background: var(--pos-surface);
+  border: 1px solid var(--pos-border);
+  border-radius: 12px;
+  overflow: hidden;
+  padding: 0;
+}
+
+.table-scroll {
+  max-height: calc(100vh - 240px);
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 0;
+}
+
+.inv-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.inv-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--pos-th-bg) !important;
+  color: var(--pos-th-text);
+  border-bottom: 1px solid var(--pos-th-border);
+  padding: 12px 14px;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+}
+
+.inv-table tbody td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--pos-border);
+  vertical-align: middle;
+}
+
+.table-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-top: 1px solid var(--pos-border);
+  font-size: 12.5px;
+}
+
+.btn-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pos-charcoal);
+  text-align: left;
+  cursor: pointer;
+}
+
+.btn-menu-item:hover {
+  background: var(--bg-inset);
+}
+
+.modal-card-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.modal-card-shell {
+  width: 100%;
+  max-height: 90vh;
+  border-radius: 16px;
+  border: 1px solid var(--pos-border);
+  background: var(--pos-surface);
+  color: var(--pos-charcoal);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: none;
+}
+
+.modal-card-header {
+  flex-shrink: 0;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--pos-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.modal-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #1A2E40;
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.modal-card-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--pos-border);
+  background: var(--pos-bg);
+  color: var(--pos-charcoal);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.modal-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 22px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.modal-card-footer {
+  flex-shrink: 0;
+  padding: 14px 22px;
+  border-top: 1px solid var(--pos-border);
+  background: var(--pos-surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }

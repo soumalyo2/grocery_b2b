@@ -5,90 +5,186 @@ import {
   Home,
   LogOut,
   MapPin,
+  Monitor,
+  Moon,
+  Radio,
   ShoppingCart,
+  Sun,
   Truck,
 } from 'lucide-react';
-import { staffAuthApi, staffPosApi, type PosGodown } from './services/api';
+import type { UserDto } from '../../shared/types';
+import { API_URL, staffAuthApi, staffPosApi, type PosGodown } from './services/api';
 import { LoginPage } from './pages/LoginPage';
 import { PosHomePage, type PosLauncherAction } from './pages/PosHomePage';
 import { PosBillingPage } from './pages/PosBillingPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { DueCollectionPage } from './pages/DueCollectionPage';
-import type { OrderType, UserDto } from '../../shared/types';
+import { TruckReceivingPage } from './pages/TruckReceivingPage';
 
-type PosView = 'home' | 'billing' | 'invoices' | 'dues';
+const TOKEN_KEY = 'staff_pos_token';
+const THEME_KEY = 'staff_pos_theme';
 
-const TOKEN_KEY = 'bg_staff_pos_token';
+type PosView = 'home' | 'billing' | 'dues' | 'invoices' | 'receiving';
+type ThemeMode = 'light' | 'dark' | 'system';
 
 export function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
   const [user, setUser] = useState<UserDto | null>(null);
+  const [booting, setBooting] = useState<boolean>(Boolean(token));
   const [view, setView] = useState<PosView>('home');
-  const [billingOrderType, setBillingOrderType] = useState<OrderType>('WALK_IN');
-  const [booting, setBooting] = useState(Boolean(localStorage.getItem(TOKEN_KEY)));
 
-  const [godowns, setGodowns] = useState<PosGodown[]>([]);
-  const [activeGodownId, setActiveGodownId] = useState<string>('');
-  const [branchLabel, setBranchLabel] = useState<string>('');
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'light';
+  });
 
+  const [godown, setGodown] = useState<PosGodown | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [dueFocusCustomerId, setDueFocusCustomerId] = useState<string | undefined>(undefined);
+
+  // Home summary stats
+  const [todayBillsCount, setTodayBillsCount] = useState(0);
+  const [todayCollectionPaise, setTodayCollectionPaise] = useState(0);
+  const [pendingDueAccountsCount, setPendingDueAccountsCount] = useState(0);
+  const [assignedTrucksCount, setAssignedTrucksCount] = useState(0);
+  const [recentBills, setRecentBills] = useState<any[]>([]);
+
+  // Apply Light / Dark / System theme
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, themeMode);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = themeMode === 'dark' || (themeMode === 'system' && mq.matches);
+      document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    };
+    apply();
+    mq.addEventListener?.('change', apply);
+    return () => mq.removeEventListener?.('change', apply);
+  }, [themeMode]);
+
+  // Verify session on mount
   useEffect(() => {
     if (!token) {
       setBooting(false);
       return;
     }
+    let cancelled = false;
+    setBooting(true);
     staffAuthApi
       .me(token)
       .then((res) => {
-        if (res.user.role === 'CUSTOMER') {
-          throw new Error('Unauthorized role');
-        }
-        setUser(res.user);
+        if (!cancelled) setUser(res.user);
       })
       .catch(() => {
-        localStorage.removeItem(TOKEN_KEY);
-        setToken(null);
-        setUser(null);
+        if (!cancelled) {
+          localStorage.removeItem(TOKEN_KEY);
+          setToken(null);
+          setUser(null);
+        }
       })
-      .finally(() => setBooting(false));
+      .finally(() => {
+        if (!cancelled) setBooting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
-  useEffect(() => {
+  const canBill = Boolean(user && user.canBillPos !== false && user.role !== 'GODOWN_STAFF');
+  const canCollect = Boolean(user && user.canCollectDue !== false && user.role !== 'GODOWN_STAFF');
+  const canReceive = Boolean(
+    user &&
+      (user.canReceiveTrucks ||
+        user.role === 'GODOWN_STAFF' ||
+        user.role === 'SUPER_ADMIN' ||
+        user.role === 'LOCATION_ADMIN')
+  );
+
+  // Load scoped godown & Home summary metrics
+  const loadSummary = useCallback(async () => {
     if (!token || !user) return;
-    staffPosApi
-      .getContext(token)
-      .then((ctx) => {
-        setGodowns(ctx.godowns);
-        if (ctx.branch?.name) setBranchLabel(ctx.branch.name);
-        setActiveGodownId((prev) => prev || ctx.godowns[0]?.id || '');
-      })
-      .catch(() => {});
+    try {
+      const [ctxRes, invRes, duesRes, allocRes] = await Promise.all([
+        staffPosApi.getContext(token).catch(() => null),
+        canBill ? staffPosApi.listInvoices(token).catch(() => null) : Promise.resolve(null),
+        canCollect ? staffPosApi.getDuesCustomers(token).catch(() => null) : Promise.resolve(null),
+        canReceive ? staffPosApi.getAllocations(token).catch(() => null) : Promise.resolve(null),
+      ]);
+
+      if (ctxRes?.godowns?.length) {
+        const matched =
+          ctxRes.godowns.find((g) => g.id === user.locationId) || ctxRes.godowns[0];
+        setGodown(matched);
+      }
+
+      if (invRes?.invoices) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const todays = invRes.invoices.filter((inv) =>
+          (inv.created_at || '').slice(0, 10) === todayStr
+        );
+        setTodayBillsCount(todays.length);
+        setTodayCollectionPaise(
+          todays.reduce((sum, inv) => sum + Number(inv.paid_amount_paise || 0), 0)
+        );
+        setRecentBills(invRes.invoices.slice(0, 8));
+      }
+
+      if (duesRes?.items) {
+        setPendingDueAccountsCount(duesRes.items.length);
+      }
+
+      if (allocRes?.allocations) {
+        const active = allocRes.allocations.filter((a: any) =>
+          ['ARRIVED', 'UNLOADING', 'RECOUNT_REQUESTED', 'DISCREPANCY'].includes(a.status)
+        );
+        setAssignedTrucksCount(active.length);
+      }
+    } catch {
+      // handled per-call
+    }
+  }, [token, user, canBill, canCollect, canReceive]);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary, refreshSignal]);
+
+  // Scoped SSE Live Sync
+  useEffect(() => {
+    if (!token || !user) {
+      setSseConnected(false);
+      return;
+    }
+    const url = `${API_URL}/api/events/stream?token=${encodeURIComponent(token)}`;
+    const es = new EventSource(url);
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.onmessage = () => {
+      setRefreshSignal((s) => s + 1);
+    };
+    const triggerRefresh = () => setRefreshSignal((s) => s + 1);
+    const events = [
+      'INVOICE_CREATED',
+      'DUE_COLLECTED',
+      'ALLOCATION_UPDATED',
+      'INVENTORY_UPDATED',
+      'RETURN_PROCESSED',
+    ];
+    events.forEach((ev) => es.addEventListener(ev, triggerRefresh));
+
+    return () => {
+      events.forEach((ev) => es.removeEventListener(ev, triggerRefresh));
+      es.close();
+      setSseConnected(false);
+    };
   }, [token, user]);
 
-  const navigateAction = useCallback((action: PosLauncherAction) => {
-    if (action === 'walk_in') {
-      setBillingOrderType('WALK_IN');
-      setView('billing');
-    } else if (action === 'delivery') {
-      setBillingOrderType('DELIVERY');
-      setView('billing');
-    } else if (action === 'dues') {
-      setView('dues');
-    } else if (action === 'invoices') {
-      setView('invoices');
-    }
-  }, []);
-
-  const activeNavKey = useMemo(() => {
-    if (view === 'billing') {
-      return billingOrderType === 'DELIVERY' ? 'delivery' : 'walk_in';
-    }
-    return view;
-  }, [view, billingOrderType]);
-
-  const activeGodown = useMemo(
-    () => godowns.find((g) => g.id === activeGodownId) ?? godowns[0] ?? null,
-    [godowns, activeGodownId]
-  );
+  function navigateAction(action: PosLauncherAction) {
+    if (action === 'walk_in' && canBill) setView('billing');
+    else if (action === 'dues' && canCollect) setView('dues');
+    else if (action === 'invoices' && canBill) setView('invoices');
+    else if (action === 'truck_receiving' && canReceive) setView('receiving');
+  }
 
   async function handleLogout() {
     if (token) {
@@ -97,8 +193,32 @@ export function App() {
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
+    setGodown(null);
     setView('home');
   }
+
+  const navItems = useMemo(() => {
+    const items: Array<{ id: PosView; label: string; icon: JSX.Element }> = [
+      { id: 'home', label: 'Home', icon: <Home size={13} /> },
+    ];
+    if (canBill) {
+      items.push({ id: 'billing', label: 'Walk-In Bill', icon: <ShoppingCart size={13} /> });
+    }
+    if (canCollect) {
+      items.push({ id: 'dues', label: 'Collect Due', icon: <Banknote size={13} /> });
+    }
+    if (canBill) {
+      items.push({ id: 'invoices', label: 'Bills & Returns', icon: <FileText size={13} /> });
+    }
+    if (canReceive) {
+      items.push({ id: 'receiving', label: 'Truck Receiving', icon: <Truck size={13} /> });
+    }
+    return items;
+  }, [canBill, canCollect, canReceive]);
+
+  const cycleTheme = () => {
+    setThemeMode((prev) => (prev === 'light' ? 'dark' : prev === 'dark' ? 'system' : 'light'));
+  };
 
   if (booting) {
     return (
@@ -121,6 +241,9 @@ export function App() {
     );
   }
 
+  const godownName = godown?.name || user.locationName || 'Assigned Godown';
+  const godownCode = godown?.code || 'HUB';
+
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--pos-bg)' }}>
       <header
@@ -141,6 +264,7 @@ export function App() {
           zIndex: 50,
         }}
       >
+        {/* Brand & Strictly Scoped Godown Badge */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <img
             src="/mi_logo.png"
@@ -159,6 +283,9 @@ export function App() {
           </span>
           <span
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
               background: 'rgba(255,255,255,0.12)',
               color: 'var(--pos-sand)',
               border: '1px solid rgba(222,203,183,0.25)',
@@ -168,10 +295,12 @@ export function App() {
               fontWeight: 700,
             }}
           >
-            {user.branchName || branchLabel || user.locationName || 'Branch Scoped'}
+            <MapPin size={11} color="var(--pos-ochre)" />
+            {godownName} · {godownCode}
           </span>
         </div>
 
+        {/* 5-item Permission-Gated Top Navigation */}
         <nav
           aria-label="POS Navigation"
           style={{
@@ -185,51 +314,26 @@ export function App() {
             border: '1px solid rgba(255,255,255,0.08)',
           }}
         >
-          {(
-            [
-              { id: 'home', label: 'Home', icon: <Home size={13} />, onClick: () => setView('home') },
-              {
-                id: 'walk_in',
-                label: 'Walk-In Bill',
-                icon: <ShoppingCart size={13} />,
-                onClick: () => navigateAction('walk_in'),
-              },
-              {
-                id: 'delivery',
-                label: 'Delivery Order',
-                icon: <Truck size={13} />,
-                onClick: () => navigateAction('delivery'),
-              },
-              {
-                id: 'dues',
-                label: 'Collect Due',
-                icon: <Banknote size={13} />,
-                onClick: () => navigateAction('dues'),
-              },
-              {
-                id: 'invoices',
-                label: 'Bills & Returns',
-                icon: <FileText size={13} />,
-                onClick: () => navigateAction('invoices'),
-              },
-            ] as const
-          ).map((item) => {
-            const isActive = activeNavKey === item.id;
+          {navItems.map((item) => {
+            const isActive = view === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={item.onClick}
+                onClick={() => {
+                  if (item.id !== 'dues') setDueFocusCustomerId(undefined);
+                  setView(item.id);
+                }}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 6,
                   background: isActive ? 'var(--pos-ochre)' : 'transparent',
-                  color: isActive ? '#FFFFFF' : 'rgba(255,255,255,0.8)',
+                  color: isActive ? '#FFFFFF' : 'rgba(255,255,255,0.82)',
                   border: 'none',
                   borderRadius: 7,
                   padding: '6px 11px',
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: isActive ? 700 : 600,
                   fontFamily: 'inherit',
                   cursor: 'pointer',
@@ -243,39 +347,68 @@ export function App() {
           })}
         </nav>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {godowns.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <MapPin size={13} color="var(--pos-ochre)" />
-              <select
-                value={activeGodownId}
-                onChange={(e) => setActiveGodownId(e.target.value)}
-                aria-label="Active Godown"
-                style={{
-                  background: 'rgba(255,255,255,0.1)',
-                  color: '#FFFFFF',
-                  border: '1px solid rgba(255,255,255,0.22)',
-                  borderRadius: 8,
-                  padding: '5px 10px',
-                  fontFamily: 'inherit',
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  outline: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                {godowns.map((g) => (
-                  <option key={g.id} value={g.id} style={{ color: '#1A2E40', background: '#FFFFFF' }}>
-                    {g.name} ({g.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+        {/* SSE Status + Theme Toggle + Profile Pill + Logout */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '4px 9px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontWeight: 600,
+              background: sseConnected ? 'rgba(93,114,96,0.28)' : 'rgba(200,146,65,0.22)',
+              color: sseConnected ? '#D4E8D6' : '#F6D9A6',
+              border: '1px solid rgba(255,255,255,0.14)',
+            }}
+            title={sseConnected ? 'Real-time godown sync active' : 'Reconnecting to sync stream'}
+          >
+            <Radio size={11} />
+            {sseConnected ? 'Live Sync' : 'Reconnecting...'}
+          </span>
 
-          <div style={{ textAlign: 'right', paddingLeft: 4 }}>
-            <div style={{ fontWeight: 700, fontSize: 12, color: '#FFFFFF' }}>{user.name}</div>
-            <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.68)' }}>{user.role}</div>
+          <button
+            type="button"
+            onClick={cycleTheme}
+            title={`Theme: ${themeMode} (click to switch)`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: 'rgba(255,255,255,0.1)',
+              color: '#FFFFFF',
+              border: '1px solid rgba(255,255,255,0.2)',
+              borderRadius: 8,
+              padding: '5px 9px',
+              fontSize: 11,
+              fontWeight: 600,
+              fontFamily: 'inherit',
+              cursor: 'pointer',
+              textTransform: 'capitalize',
+            }}
+          >
+            {themeMode === 'light' ? <Sun size={12} /> : themeMode === 'dark' ? <Moon size={12} /> : <Monitor size={12} />}
+            {themeMode}
+          </button>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              background: 'rgba(255,255,255,0.08)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: 999,
+              padding: '4px 10px',
+            }}
+          >
+            <span style={{ fontWeight: 700, fontSize: 12, color: '#FFFFFF' }}>{user.name}</span>
+            {user.staffCode && (
+              <span className="mono-id" style={{ fontSize: 10.5, color: 'var(--pos-sand)' }}>
+                {user.staffCode}
+              </span>
+            )}
           </div>
 
           <button
@@ -306,21 +439,53 @@ export function App() {
         {view === 'home' && (
           <PosHomePage
             token={token}
-            staffName={user.name}
-            godownLabel={activeGodown ? `${activeGodown.name} (${activeGodown.code})` : undefined}
+            user={user}
+            godownName={godownName}
+            godownCode={godownCode}
+            todayBillsCount={todayBillsCount}
+            todayCollectionPaise={todayCollectionPaise}
+            pendingDueAccountsCount={pendingDueAccountsCount}
+            assignedTrucksCount={assignedTrucksCount}
+            recentBills={recentBills}
             onNavigate={navigateAction}
           />
         )}
-        {view === 'billing' && (
+        {view === 'billing' && canBill && (
           <PosBillingPage
             token={token}
-            initialOrderType={billingOrderType}
-            selectedGodownId={activeGodownId}
-            onChangeGodownId={setActiveGodownId}
+            selectedGodownId={godown?.id || user.locationId || undefined}
+            refreshSignal={refreshSignal}
+            onBillFinalized={() => setRefreshSignal((s) => s + 1)}
           />
         )}
-        {view === 'invoices' && <InvoicesPage token={token} userRole={user.role} />}
-        {view === 'dues' && <DueCollectionPage token={token} />}
+        {view === 'dues' && canCollect && (
+          <DueCollectionPage
+            token={token}
+            godownName={godownName}
+            refreshSignal={refreshSignal}
+            sseConnected={sseConnected}
+            initialCustomerId={dueFocusCustomerId}
+            onDataChanged={() => setRefreshSignal((s) => s + 1)}
+          />
+        )}
+        {view === 'invoices' && canBill && (
+          <InvoicesPage
+            token={token}
+            godownName={godownName}
+            refreshSignal={refreshSignal}
+            onCollectDueForCustomer={(customerId) => {
+              setDueFocusCustomerId(customerId);
+              setView('dues');
+            }}
+          />
+        )}
+        {view === 'receiving' && canReceive && (
+          <TruckReceivingPage
+            token={token}
+            godownId={godown?.id || user.locationId || ''}
+            refreshSignal={refreshSignal}
+          />
+        )}
       </main>
     </div>
   );

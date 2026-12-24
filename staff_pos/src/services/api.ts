@@ -8,7 +8,8 @@ import type {
   UserDto,
 } from '../../../shared/types';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+export const API_URL = API_BASE;
 
 export function rupeesInputToPaise(raw: string): number {
   const cleaned = raw.replace(/[^0-9.]/g, '').trim();
@@ -195,4 +196,68 @@ export const staffPosApi = {
       },
       token
     ),
+
+  // Collect Due (/api/dues)
+  getDuesCustomers: (token: string) =>
+    request<{ items: any[]; kpis: any }>('/api/dues/customers', {}, token),
+  getCustomerOpenDueItems: (token: string, customerId: string) =>
+    request<{ customer: any; items: any[] }>(`/api/dues/customers/${customerId}/open-items`, {}, token),
+  collectDue: (
+    token: string,
+    payload: {
+      customer_id: string;
+      allocation_mode: 'SPECIFIC' | 'FIFO';
+      target_id?: string;
+      idempotency_key: string;
+      note?: string;
+      payments: { payment_mode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE'; amount_paise: number; reference_no?: string }[];
+    }
+  ) => request<{ receipt: any }>('/api/dues/collect', { method: 'POST', body: JSON.stringify(payload) }, token),
+  listDueReceipts: (
+    token: string,
+    params?: { search?: string; mode?: string; dateFrom?: string; dateTo?: string; page?: number; limit?: number }
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.search) p.set('search', params.search);
+    if (params?.mode) p.set('mode', params.mode);
+    if (params?.dateFrom) p.set('date_from', params.dateFrom);
+    if (params?.dateTo) p.set('date_to', params.dateTo);
+    if (params?.page) p.set('page', String(params.page));
+    if (params?.limit) p.set('limit', String(params.limit));
+    const qs = p.toString();
+    return request<{ items: any[]; pagination: any }>(`/api/dues/receipts${qs ? `?${qs}` : ''}`, {}, token);
+  },
+
+  // Truck Receiving (/api/allocations & /api/uploads)
+  getAllocations: (token: string, status?: string) =>
+    request<{ allocations: any[] }>(`/api/allocations${status ? `?status=${encodeURIComponent(status)}` : ''}`, {}, token),
+  startUnloading: (token: string, id: string) =>
+    request<{ ok: boolean }>(`/api/allocations/${id}/start-unloading`, { method: 'POST' }, token),
+  submitStaffCount: (
+    token: string,
+    id: string,
+    payload: {
+      good_qty: number;
+      damaged_qty: number;
+      weighbridge_weight_kg?: number;
+      attachment_ids?: string[];
+      note?: string;
+      client_submission_id?: string;
+    }
+  ) => request<{ ok: boolean; idempotentReplay?: boolean }>(`/api/allocations/${id}/count`, { method: 'POST', body: JSON.stringify(payload) }, token),
+  uploadMedia: async (token: string, file: File | Blob, entityType: string, entityId: string, godownId?: string) => {
+    const fd = new FormData();
+    fd.append('file', file, file instanceof File ? file.name : 'evidence.jpg');
+    fd.append('entity_type', entityType);
+    fd.append('entity_id', entityId);
+    if (godownId) fd.append('godown_id', godownId);
+    const res = await fetch(`${API_BASE}/api/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    return data as { attachment: { id: string; url: string } };
+  },
 };

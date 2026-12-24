@@ -1,0 +1,282 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { v4 as uuidv4 } from 'uuid';
+import { env } from '../config/env';
+
+const sourceDb = env.dbPath;
+const tempDb = path.join(os.tmpdir(), `bulk-grocery-staff-pos-${Date.now()}.sqlite`);
+
+fs.copyFileSync(sourceDb, tempDb);
+if (fs.existsSync(`${sourceDb}-wal`)) fs.copyFileSync(`${sourceDb}-wal`, `${tempDb}-wal`);
+if (fs.existsSync(`${sourceDb}-shm`)) fs.copyFileSync(`${sourceDb}-shm`, `${tempDb}-shm`);
+env.dbPath = tempDb;
+
+test('Staff POS Isolation, Due Collection Engine & Truck Receiving Suite', async (t) => {
+  const { getDb, closeDb } = await import('../database/db');
+  const { enforceLocationScope } = await import('../middleware/auth');
+  const { createInvoice, getPosContext } = await import('../services/invoiceService');
+  const {
+    collectDueTransaction,
+    getCustomerOpenDueItems,
+    listDueReceipts,
+  } = await import('../services/dueCollectionService');
+  const {
+    createTruckLoad,
+    dispatchTruckLoad,
+    markAllocationArrived,
+    assignAllocationStaff,
+    startUnloading,
+    submitStaffCount,
+    getTruckLoadDetail,
+  } = await import('../services/truckDistributionService');
+
+  t.after(() => {
+    closeDb();
+    try {
+      fs.unlinkSync(tempDb);
+    } catch {
+      // ignore
+    }
+  });
+
+  const db = getDb();
+  const n24 = db.prepare("SELECT id, code, branch_id FROM locations WHERE code = 'N24'").get() as any;
+  const hwh = db.prepare("SELECT id, code, branch_id FROM locations WHERE code = 'HWH'").get() as any;
+  const kol = db.prepare("SELECT id, code, branch_id FROM locations WHERE code = 'KOL'").get() as any;
+  const superAdmin = db.prepare("SELECT id FROM users WHERE role = 'SUPER_ADMIN' LIMIT 1").get() as any;
+  const n24Admin = db.prepare("SELECT id FROM users WHERE role = 'LOCATION_ADMIN' AND location_id = ? LIMIT 1").get(n24.id) as any;
+
+  assert.ok(n24 && hwh && kol && superAdmin && n24Admin);
+
+  // Create isolated STAFF user on N24
+  const staffId = uuidv4();
+  db.prepare(`
+    INSERT INTO users (id, name, phone, password_hash, role, location_id, branch_id, staff_code, can_bill_pos, can_collect_due, can_receive_trucks, is_active)
+    VALUES (?, 'N24 Counter Staff', '9999900011', 'test-hash', 'STAFF', ?, ?, 'STF-N24-99', 1, 1, 1, 1)
+  `).run(staffId, n24.id, n24.branch_id);
+
+  const staffActor = {
+    id: staffId,
+    jti: 'test-jti',
+    name: 'N24 Counter Staff',
+    phone: '9999900011',
+    role: 'STAFF' as const,
+    locationId: n24.id,
+    locationName: 'North 24 Parganas',
+    branchId: n24.branch_id,
+    canBillPos: true,
+    canCollectDue: true,
+    canReceiveTrucks: true,
+  };
+
+  // 1. Strict branch/godown isolation for STAFF
+  const scopedN24 = enforceLocationScope({ user: staffActor } as any, hwh.id);
+  assert.equal(scopedN24, n24.id, 'STAFF must be strictly locked to their own locationId even if client sends HWH');
+
+  const posCtx = getPosContext(staffActor);
+  assert.equal(posCtx.godowns.length, 1);
+  assert.equal(posCtx.godowns[0].id, n24.id);
+
+  assert.throws(
+    () =>
+      createInvoice(
+        {
+          branchId: hwh.branch_id,
+          godownId: hwh.id,
+          customerId: uuidv4(),
+          orderType: 'WALK_IN',
+          deliveryFeePaise: 0,
+          isTaxEnabled: false,
+          items: [],
+          payments: [],
+        },
+        staffActor
+      ),
+    (err: any) => err.statusCode === 403
+  );
+
+  // 2. INV-20261223-1057 reconciliation check (if present in seeded DB)
+  const inv1057 = db
+    .prepare("SELECT invoice_number, total_amount_paise, paid_amount_paise, due_amount_paise FROM invoices WHERE invoice_number = 'INV-20261223-1057'")
+    .get() as any;
+  if (inv1057) {
+    assert.equal(
+      inv1057.paid_amount_paise,
+      inv1057.total_amount_paise - inv1057.due_amount_paise,
+      'INV-20261223-1057 paid_amount_paise must equal total - due'
+    );
+  }
+
+  // 3. Create multi-bill N24 customer for Due Collection tests
+  const custId = uuidv4();
+  db.prepare(`
+    INSERT INTO users (id, name, phone, password_hash, role, location_id, branch_id, customer_type, credit_limit_paise, current_due_paise, is_active)
+    VALUES (?, 'Test B2B Shop', '9830099111', 'test-hash', 'CUSTOMER', ?, ?, 'MONTHLY', 5000000, 500000, 1)
+  `).run(custId, n24.id, n24.branch_id);
+  db.prepare(`
+    INSERT INTO customers (user_id, customer_code, shop_name, owner_name, account_type, default_location_id)
+    VALUES (?, 'CUST-N24-T1', 'Test B2B Shop', 'Test Owner', 'CREDIT_B2B', ?)
+  `).run(custId, n24.id);
+
+  // Cross-godown customer due lookup must throw 403
+  assert.throws(
+    () => getCustomerOpenDueItems(custId, hwh.id),
+    (err: any) => err.statusCode === 403
+  );
+
+  const inv1Id = uuidv4();
+  const inv2Id = uuidv4();
+  // Bill 1: ₹2,000 due (200000 paise), older
+  db.prepare(`
+    INSERT INTO invoices (id, invoice_number, branch_id, godown_id, customer_id, order_type, subtotal_paise, total_amount_paise, paid_amount_paise, due_amount_paise, is_locked, created_by, created_at)
+    VALUES (?, 'INV-N24-TEST-001', ?, ?, ?, 'WALK_IN', 200000, 200000, 0, 200000, 1, ?, '2026-12-20 10:00:00')
+  `).run(inv1Id, n24.branch_id, n24.id, custId, staffId);
+  // Bill 2: ₹3,000 due (300000 paise), newer
+  db.prepare(`
+    INSERT INTO invoices (id, invoice_number, branch_id, godown_id, customer_id, order_type, subtotal_paise, total_amount_paise, paid_amount_paise, due_amount_paise, is_locked, created_by, created_at)
+    VALUES (?, 'INV-N24-TEST-002', ?, ?, ?, 'WALK_IN', 300000, 300000, 0, 300000, 1, ?, '2026-12-21 10:00:00')
+  `).run(inv2Id, n24.branch_id, n24.id, custId, staffId);
+
+  // Ledger entries for those 2 invoices
+  db.prepare(`
+    INSERT INTO customer_due_ledger (id, customer_id, godown_id, entry_type, ref_id, amount_signed_paise, note, created_by)
+    VALUES (?, ?, ?, 'ORDER_INVOICE', ?, 200000, 'Bill 1 due', ?),
+           (?, ?, ?, 'ORDER_INVOICE', ?, 300000, 'Bill 2 due', ?)
+  `).run(uuidv4(), custId, n24.id, inv1Id, staffId, uuidv4(), custId, n24.id, inv2Id, staffId);
+
+  // 3a. Missing UTR on UPI must fail with 422
+  assert.throws(
+    () =>
+      collectDueTransaction({
+        godownId: n24.id,
+        customerId: custId,
+        allocationMode: 'FIFO',
+        idempotencyKey: `idem-bad-utr-${Date.now()}`,
+        payments: [{ paymentMode: 'UPI', amountPaise: 100000 }],
+        actorId: staffId,
+        actorRole: 'STAFF',
+      }),
+    (err: any) => err.statusCode === 422
+  );
+
+  // 3b. FIFO ₹3,000 (300000 paise) split CASH (100000) + UPI (200000 with UTR)
+  const idemKey = `idem-fifo-${Date.now()}`;
+  const fifoRes = collectDueTransaction({
+    godownId: n24.id,
+    customerId: custId,
+    allocationMode: 'FIFO',
+    idempotencyKey: idemKey,
+    payments: [
+      { paymentMode: 'CASH', amountPaise: 100000 },
+      { paymentMode: 'UPI', amountPaise: 200000, referenceNo: 'UTR-998877' },
+    ],
+    note: 'FIFO split payment test',
+    actorId: staffId,
+    actorRole: 'STAFF',
+  });
+
+  assert.match(fifoRes.receipt.receipt_no, /^RCP-N24-\d{8}-\d{4}$/);
+  assert.equal(fifoRes.receipt.total_amount_paise, 300000);
+  assert.equal(fifoRes.receipt.previous_due_paise, 500000);
+  assert.equal(fifoRes.receipt.remaining_due_paise, 200000);
+
+  // Check Bill 1 is PAID (0 due) and Bill 2 is PARTIAL (200000 due)
+  const b1 = db.prepare('SELECT paid_amount_paise, due_amount_paise FROM invoices WHERE id = ?').get(inv1Id) as any;
+  const b2 = db.prepare('SELECT paid_amount_paise, due_amount_paise FROM invoices WHERE id = ?').get(inv2Id) as any;
+  assert.equal(b1.paid_amount_paise, 200000);
+  assert.equal(b1.due_amount_paise, 0);
+  assert.equal(b2.paid_amount_paise, 100000);
+  assert.equal(b2.due_amount_paise, 200000);
+
+  // Check customer_due_ledger has PAYMENT_RECEIVED entries summing to -300000
+  const payLedger = db
+    .prepare("SELECT COALESCE(SUM(amount_signed_paise), 0) as total FROM customer_due_ledger WHERE customer_id = ? AND entry_type = 'PAYMENT_RECEIVED'")
+    .get(custId) as any;
+  assert.equal(payLedger.total, -300000);
+
+  // 3c. Idempotency key deduplication returns same receipt without double-crediting
+  const dupRes = collectDueTransaction({
+    godownId: n24.id,
+    customerId: custId,
+    allocationMode: 'FIFO',
+    idempotencyKey: idemKey,
+    payments: [{ paymentMode: 'CASH', amountPaise: 300000 }],
+    actorId: staffId,
+    actorRole: 'STAFF',
+  });
+  assert.equal(dupRes.receipt.receipt_no, fifoRes.receipt.receipt_no);
+  const b2AfterDup = db.prepare('SELECT due_amount_paise FROM invoices WHERE id = ?').get(inv2Id) as any;
+  assert.equal(b2AfterDup.due_amount_paise, 200000, 'Idempotent retry must not double-credit');
+
+  // 3d. SPECIFIC collection on Bill 2 for remaining ₹2,000
+  const specRes = collectDueTransaction({
+    godownId: n24.id,
+    customerId: custId,
+    allocationMode: 'SPECIFIC',
+    targetId: inv2Id,
+    idempotencyKey: `idem-spec-${Date.now()}`,
+    payments: [{ paymentMode: 'CASH', amountPaise: 200000 }],
+    actorId: staffId,
+    actorRole: 'STAFF',
+  });
+  assert.equal(specRes.receipt.remaining_due_paise, 0);
+
+  const receiptsRes = listDueReceipts({ godownId: n24.id });
+  assert.ok(receiptsRes.items.some((r: any) => r.receipt_no === fifoRes.receipt.receipt_no));
+
+  // 4. STAFF Truck Receiving blind-count access
+  const prod = db.prepare('SELECT sku, name FROM products LIMIT 1').get() as { sku: string; name: string };
+  const truck = createTruckLoad({
+    vehicleNo: 'WB-24-STF-01',
+    driverName: 'Suresh',
+    supplierName: 'Test Mills',
+    expectedArrivalDate: '2026-12-25',
+    isBlindCount: true,
+    items: [
+      {
+        sku: prod.sku,
+        productName: prod.name,
+        salesUnit: 'Bag',
+        unitWeightKg: 25,
+        batchNo: 'B-STF-1',
+        expiryDate: '2027-10-01',
+        totalLoadedQty: 20,
+        unitCost: 1800,
+        allocations: [{ godownId: n24.id, stopOrder: 1, plannedQty: 20 }],
+      },
+    ],
+    actorId: superAdmin.id,
+  });
+  dispatchTruckLoad(truck.id, superAdmin.id);
+  const alloc = truck.allocations![0];
+  markAllocationArrived(alloc.id, n24.id, n24Admin.id, 'LOCATION_ADMIN');
+  assignAllocationStaff({
+    allocationId: alloc.id,
+    scopedGodownId: n24.id,
+    leadStaffId: staffId,
+    actorId: n24Admin.id,
+    actorRole: 'LOCATION_ADMIN',
+  });
+
+  // Blind count list for STAFF must omit plannedQty & unitCost
+  const staffView = getTruckLoadDetail(truck.id, 'STAFF', n24.id, staffId);
+  const targetAlloc = staffView.allocations.find((a: any) => a.id === alloc.id);
+  assert.ok(targetAlloc);
+  assert.equal('plannedQty' in targetAlloc, false, 'STAFF blind count must omit plannedQty');
+  assert.equal('unitCost' in targetAlloc, false, 'STAFF blind count must omit unitCost');
+
+  startUnloading(alloc.id, n24.id, staffId, 'STAFF');
+  const counted = submitStaffCount({
+    allocationId: alloc.id,
+    scopedGodownId: n24.id,
+    goodQty: 20,
+    damagedQty: 0,
+    clientSubmissionId: `sub-${Date.now()}`,
+    actorId: staffId,
+    actorRole: 'STAFF',
+  });
+  assert.equal(counted.status, 'COUNTED_BY_STAFF');
+});

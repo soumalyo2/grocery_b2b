@@ -206,7 +206,7 @@ truckLoadRouter.post('/:id/reallocate', requireRole('SUPER_ADMIN'), (req, res, n
 });
 
 // ---------- ALLOCATIONS / RECEIVING LIFECYCLE ----------
-allocationRouter.use(authenticate, requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'GODOWN_STAFF'));
+allocationRouter.use(authenticate, requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'GODOWN_STAFF', 'STAFF'));
 
 allocationRouter.get('/', (req, res, next) => {
   try {

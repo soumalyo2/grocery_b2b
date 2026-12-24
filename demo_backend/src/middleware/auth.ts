@@ -11,6 +11,9 @@ export interface AuthenticatedUser {
   role: UserRole;
   locationId: string | null;
   branchId: string | null;
+  canBillPos: boolean;
+  canCollectDue: boolean;
+  canReceiveTrucks: boolean;
   jti: string;
 }
 
@@ -52,7 +55,9 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
     }
 
     const user = db
-      .prepare('SELECT id, name, phone, role, location_id, branch_id, is_active FROM users WHERE id = ?')
+      .prepare(
+        'SELECT id, name, phone, role, location_id, branch_id, is_active, COALESCE(can_bill_pos, 1) as can_bill_pos, COALESCE(can_collect_due, 1) as can_collect_due, COALESCE(can_receive_trucks, 0) as can_receive_trucks FROM users WHERE id = ?'
+      )
       .get(decoded.sub) as
       | {
           id: string;
@@ -62,6 +67,9 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
           location_id: string | null;
           branch_id: string | null;
           is_active: number;
+          can_bill_pos: number;
+          can_collect_due: number;
+          can_receive_trucks: number;
         }
       | undefined;
 
@@ -77,6 +85,9 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
       role: user.role,
       locationId: user.location_id,
       branchId: user.branch_id,
+      canBillPos: user.can_bill_pos === 1,
+      canCollectDue: user.can_collect_due === 1,
+      canReceiveTrucks: user.can_receive_trucks === 1,
       jti: decoded.jti,
     };
     next();
@@ -114,7 +125,7 @@ export function enforceLocationScope(
     return null;
   }
 
-  if (req.user.role === 'LOCATION_ADMIN' || req.user.role === 'GODOWN_STAFF') {
+  if (req.user.role === 'LOCATION_ADMIN' || req.user.role === 'GODOWN_STAFF' || req.user.role === 'STAFF') {
     if (!req.user.locationId) {
       res.status(403).json({ error: 'User is not assigned to any godown' });
       return null;

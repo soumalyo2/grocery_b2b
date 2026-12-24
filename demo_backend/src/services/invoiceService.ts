@@ -30,8 +30,13 @@ function assertActorInvoiceAccess(
   actor: AuthenticatedUser,
   invoice: { branch_id: string; godown_id: string; customer_id: string }
 ) {
-  if (actor.role === 'STAFF' && actor.branchId && invoice.branch_id !== actor.branchId) {
-    throw new AppError(403, 'Access denied: invoice belongs to another branch');
+  if (actor.role === 'STAFF') {
+    if (actor.locationId && invoice.godown_id !== actor.locationId) {
+      throw new AppError(403, 'Access denied: invoice belongs to another godown');
+    }
+    if (actor.branchId && invoice.branch_id !== actor.branchId) {
+      throw new AppError(403, 'Access denied: invoice belongs to another branch');
+    }
   }
   if (actor.role === 'LOCATION_ADMIN' && actor.locationId && invoice.godown_id !== actor.locationId) {
     throw new AppError(403, 'Access denied: invoice belongs to another godown');
@@ -54,11 +59,14 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
   const db = getDb();
 
   if (actor.role === 'STAFF') {
-    if (!actor.branchId) {
-      throw new AppError(403, 'Staff user is not assigned to any branch');
+    if (!actor.branchId || !actor.locationId) {
+      throw new AppError(403, 'Staff user is not assigned to a branch and godown');
     }
     if (payload.branchId !== actor.branchId) {
       throw new AppError(403, 'Access denied: cannot create invoice for another branch');
+    }
+    if (payload.godownId !== actor.locationId) {
+      throw new AppError(403, 'Access denied: cannot create invoice for another godown');
     }
   } else if (actor.role === 'LOCATION_ADMIN' && actor.locationId && payload.godownId !== actor.locationId) {
     throw new AppError(403, 'Access denied: cannot create invoice for another godown');
@@ -685,9 +693,9 @@ export function listInvoices(
   const params: any[] = [];
 
   if (actor.role === 'STAFF') {
-    if (!actor.branchId) throw new AppError(403, 'Staff user is not assigned to any branch');
-    conditions.push('i.branch_id = ?');
-    params.push(actor.branchId);
+    if (!actor.locationId) throw new AppError(403, 'Staff user is not assigned to any godown');
+    conditions.push('i.godown_id = ?');
+    params.push(actor.locationId);
   } else if (actor.role === 'LOCATION_ADMIN') {
     if (!actor.locationId) throw new AppError(403, 'Admin is not assigned to any location');
     conditions.push('i.godown_id = ?');
@@ -777,11 +785,18 @@ export function getPosContext(actor: AuthenticatedUser) {
     };
   }
 
-  let godowns = db
-    .prepare('SELECT * FROM locations WHERE branch_id = ? AND is_active = 1 ORDER BY name ASC')
-    .all(branch.id) as any[];
-  if (godowns.length === 0) {
-    godowns = db.prepare('SELECT * FROM locations WHERE is_active = 1 ORDER BY name ASC').all() as any[];
+  let godowns: any[] = [];
+  if (actor.role === 'STAFF' && actor.locationId) {
+    godowns = db
+      .prepare('SELECT * FROM locations WHERE id = ? AND is_active = 1')
+      .all(actor.locationId) as any[];
+  } else {
+    godowns = db
+      .prepare('SELECT * FROM locations WHERE branch_id = ? AND is_active = 1 ORDER BY name ASC')
+      .all(branch.id) as any[];
+    if (godowns.length === 0) {
+      godowns = db.prepare('SELECT * FROM locations WHERE is_active = 1 ORDER BY name ASC').all() as any[];
+    }
   }
 
   const categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC').all() as any[];
@@ -836,7 +851,10 @@ export function getPosContext(actor: AuthenticatedUser) {
     }
   }
 
-  const invRows = db.prepare('SELECT location_id, product_id, available_qty FROM inventory').all() as any[];
+  const invRows =
+    actor.role === 'STAFF' && actor.locationId
+      ? (db.prepare('SELECT location_id, product_id, available_qty FROM inventory WHERE location_id = ?').all(actor.locationId) as any[])
+      : (db.prepare('SELECT location_id, product_id, available_qty FROM inventory').all() as any[]);
   const stockMap = new Map<string, Record<string, number>>();
   for (const inv of invRows) {
     const rec = stockMap.get(inv.product_id) ?? {};
@@ -844,16 +862,30 @@ export function getPosContext(actor: AuthenticatedUser) {
     stockMap.set(inv.product_id, rec);
   }
 
-  const customers = db
-    .prepare(`
+  const custSql =
+    actor.role === 'STAFF' && actor.locationId
+      ? `
       SELECT u.id, u.name, u.phone, u.customer_type, u.credit_limit_paise, u.current_due_paise,
-             c.shop_name, c.owner_name, c.gstin
+             c.customer_code, c.shop_name, c.owner_name, c.gstin, COALESCE(c.account_type, 'REGULAR_B2B') as account_type
       FROM users u
       LEFT JOIN customers c ON c.user_id = u.id
-      WHERE u.role = 'CUSTOMER' AND u.is_active = 1
+      WHERE u.role = 'CUSTOMER' AND u.is_active = 1 AND COALESCE(c.is_archived, 0) = 0
+        AND COALESCE(c.default_location_id, u.location_id) = ?
       ORDER BY u.name ASC
-    `)
-    .all() as any[];
+    `
+      : `
+      SELECT u.id, u.name, u.phone, u.customer_type, u.credit_limit_paise, u.current_due_paise,
+             c.customer_code, c.shop_name, c.owner_name, c.gstin, COALESCE(c.account_type, 'REGULAR_B2B') as account_type
+      FROM users u
+      LEFT JOIN customers c ON c.user_id = u.id
+      WHERE u.role = 'CUSTOMER' AND u.is_active = 1 AND COALESCE(c.is_archived, 0) = 0
+      ORDER BY u.name ASC
+    `;
+  const customers = (
+    actor.role === 'STAFF' && actor.locationId
+      ? db.prepare(custSql).all(actor.locationId)
+      : db.prepare(custSql).all()
+  ) as any[];
 
   return {
     branch: {
@@ -897,9 +929,11 @@ export function getPosContext(actor: AuthenticatedUser) {
       id: c.id,
       name: c.name,
       phone: c.phone,
+      customerCode: c.customer_code ?? null,
       shopName: c.shop_name || c.name,
       ownerName: c.owner_name || c.name,
       gstin: c.gstin ?? null,
+      accountType: c.account_type || 'REGULAR_B2B',
       customerType: c.customer_type || 'DAILY',
       creditLimitPaise: c.credit_limit_paise ?? 0,
       currentDuePaise: c.current_due_paise ?? 0,
@@ -913,9 +947,9 @@ export function getCustomerDueSummary(actor: AuthenticatedUser) {
   const invParams: any[] = [];
 
   if (actor.role === 'STAFF') {
-    if (!actor.branchId) throw new AppError(403, 'Staff user is not assigned to any branch');
-    invConditions.push('i.branch_id = ?');
-    invParams.push(actor.branchId);
+    if (!actor.locationId) throw new AppError(403, 'Staff user is not assigned to any godown');
+    invConditions.push('i.godown_id = ?');
+    invParams.push(actor.locationId);
   } else if (actor.role === 'LOCATION_ADMIN') {
     if (!actor.locationId) throw new AppError(403, 'Admin is not assigned to any location');
     invConditions.push('i.godown_id = ?');

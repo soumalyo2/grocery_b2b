@@ -40,6 +40,10 @@ export interface UserDto {
   shopName?: string | null;
   ownerName?: string | null;
   gstin?: string | null;
+  staffCode?: string | null;
+  canBillPos?: boolean;
+  canCollectDue?: boolean;
+  canReceiveTrucks?: boolean;
   isActive: boolean;
   createdAt: string;
 }

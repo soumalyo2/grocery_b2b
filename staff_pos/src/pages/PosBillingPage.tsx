@@ -7,7 +7,6 @@ import {
   Printer,
   Search,
   ShoppingCart,
-  Truck,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -20,19 +19,32 @@ import {
   type PosContextResponse,
   type PosProduct,
 } from '../services/api';
-import type { ItemRate, OrderType, PaymentMode } from '../../../shared/types';
+import type { ItemRate, PaymentMode } from '../../../shared/types';
 import { printPosInvoice } from '../utils/printBill';
 import {
   CategoryIcon,
   ProductPhoto,
   resolveProductPhotoKey,
 } from '../components/ProductPhoto';
+import { ModalCard } from '../components/ModalCard';
+import { ACCOUNT_TYPE_LABELS } from '../utils/formatters';
+
+function shortCategoryLabel(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes('pulses') || lower.includes('dal')) return 'Pulses & Dal';
+  if (lower.includes('basmati') || lower.includes('kamini')) return 'Basmati & Kamini';
+  if (lower.includes('miniket') || lower.includes('jeerakati') || lower.includes('ratna')) return 'Everyday Rice';
+  if (lower.includes('potato') || lower.includes('onion') || lower.includes('atta')) return 'Staples & Produce';
+  if (lower.includes('oil')) return 'Edible Oils';
+  return name.length > 22 ? `${name.slice(0, 20)}…` : name;
+}
 
 interface PosBillingPageProps {
   token: string;
-  initialOrderType?: OrderType;
   selectedGodownId?: string;
   onChangeGodownId?: (godownId: string) => void;
+  refreshSignal?: number;
+  onBillFinalized?: () => void;
 }
 
 interface BillCartLine {
@@ -51,9 +63,10 @@ interface BillCartLine {
 
 export function PosBillingPage({
   token,
-  initialOrderType = 'WALK_IN',
   selectedGodownId: controlledGodownId,
   onChangeGodownId,
+  refreshSignal,
+  onBillFinalized,
 }: PosBillingPageProps) {
   const [context, setContext] = useState<PosContextResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,11 +84,9 @@ export function PosBillingPage({
   const [selectedRateIdx, setSelectedRateIdx] = useState(0);
   const [qtyInput, setQtyInput] = useState('1');
 
-  // Customer & Order Channel
+  // Customer
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
-  const [orderType, setOrderType] = useState<OrderType>(initialOrderType);
-  const [deliveryFeeInput, setDeliveryFeeInput] = useState('');
 
   // Bill lines & Split Payments
   const [lines, setLines] = useState<BillCartLine[]>([]);
@@ -86,10 +97,6 @@ export function PosBillingPage({
 
   const [submitting, setSubmitting] = useState(false);
   const [finalizedInvoice, setFinalizedInvoice] = useState<InvoiceRecord | null>(null);
-
-  useEffect(() => {
-    setOrderType(initialOrderType);
-  }, [initialOrderType]);
 
   // '/' shortcut focuses search bar
   useEffect(() => {
@@ -127,7 +134,7 @@ export function PosBillingPage({
 
   useEffect(() => {
     void loadContext();
-  }, [token]);
+  }, [token, refreshSignal]);
 
   const categoryNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -173,8 +180,7 @@ export function PosBillingPage({
     [lines]
   );
 
-  const deliveryFeePaise = orderType === 'DELIVERY' ? rupeesInputToPaise(deliveryFeeInput) : 0;
-  const billTotalPaise = subtotalPaise + deliveryFeePaise;
+  const billTotalPaise = subtotalPaise;
 
   const cashPaise = rupeesInputToPaise(cashInput);
   const upiPaise = rupeesInputToPaise(upiInput);
@@ -325,8 +331,8 @@ export function PosBillingPage({
         branchId: context.branch.id,
         godownId: selectedGodownId,
         customerId: selectedCustomerId,
-        orderType,
-        deliveryFeePaise,
+        orderType: 'WALK_IN',
+        deliveryFeePaise: 0,
         isTaxEnabled: false,
         notes: notes.trim() || null,
         items: lines.map((l) => ({
@@ -346,8 +352,8 @@ export function PosBillingPage({
       setCashInput('');
       setUpiInput('');
       setUpiRef('');
-      setDeliveryFeeInput('');
       setNotes('');
+      onBillFinalized?.();
       await loadContext();
     } catch (err: any) {
       setError(err.message || 'Failed to finalize bill');
@@ -394,21 +400,6 @@ export function PosBillingPage({
                 Click + Add for quick 1-tap billing or tap card image to pick alternate unit
               </div>
             </div>
-
-            {context && !onChangeGodownId && (
-              <select
-                className="select"
-                style={{ width: 'auto', minWidth: 200 }}
-                value={selectedGodownId}
-                onChange={(e) => setLocalGodownId(e.target.value)}
-              >
-                {context.godowns.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    Godown: {g.name} ({g.code})
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
 
           <div style={{ position: 'relative', marginBottom: 10 }}>
@@ -462,7 +453,7 @@ export function PosBillingPage({
                   onClick={() => setSelectedCategoryId(cat.id)}
                 >
                   <CategoryIcon photoKey={photoKey} size={13} />
-                  {cat.name}
+                  {shortCategoryLabel(cat.name)}
                 </button>
               );
             })}
@@ -653,31 +644,7 @@ export function PosBillingPage({
               <ShoppingCart size={16} color="var(--pos-navy)" />
               Active Counter Bill
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className={`btn ${orderType === 'WALK_IN' ? 'btn-primary' : ''}`}
-                style={{ padding: '5px 10px', fontSize: 11 }}
-                onClick={() => setOrderType('WALK_IN')}
-              >
-                WALK_IN
-              </button>
-              <button
-                type="button"
-                className={`btn ${orderType === 'DELIVERY' ? 'btn-ochre' : ''}`}
-                style={{
-                  padding: '5px 10px',
-                  fontSize: 11,
-                  ...(orderType === 'DELIVERY'
-                    ? { background: 'var(--pos-ochre)', color: '#FFFFFF', borderColor: 'var(--pos-ochre)' }
-                    : {}),
-                }}
-                onClick={() => setOrderType('DELIVERY')}
-              >
-                <Truck size={12} />
-                DELIVERY
-              </button>
-            </div>
+            <span className="pill pill-accent">Walk-In Counter</span>
           </div>
 
           {/* Customer Selector + Previous Due */}
@@ -692,7 +659,7 @@ export function PosBillingPage({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
               <UserCheck size={13} color="var(--pos-navy)" />
-              Customer & Running Credit Ledger
+              Customer & Account Due
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 8, marginBottom: 8 }}>
               <input
@@ -715,9 +682,16 @@ export function PosBillingPage({
             </div>
             {selectedCustomer && (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <span className="pill pill-accent">
-                  Type: {selectedCustomer.customerType}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="pill pill-accent">
+                    {ACCOUNT_TYPE_LABELS[selectedCustomer.customerType] || selectedCustomer.customerType}
+                  </span>
+                  {!/^\d{10}$/.test((selectedCustomer.phone || '').replace(/\D/g, '')) && (
+                    <span className="pill pill-ochre" title="Legacy phone number does not match 10-digit format">
+                      Legacy phone: {selectedCustomer.phone}
+                    </span>
+                  )}
+                </div>
                 <span
                   className={`pill tabular ${previousDuePaise > 0 ? 'pill-due' : 'pill-sage'}`}
                   style={{ fontWeight: 700 }}
@@ -852,7 +826,7 @@ export function PosBillingPage({
             )}
           </div>
 
-          {/* Totals & Delivery Fee */}
+          {/* Totals */}
           <div
             style={{
               background: 'var(--bg-inset)',
@@ -873,18 +847,6 @@ export function PosBillingPage({
               <span>GST / Tax</span>
               <span>Not enabled</span>
             </div>
-            {orderType === 'DELIVERY' && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <span style={{ color: 'var(--pos-ochre)', fontWeight: 700 }}>Delivery Fee (₹)</span>
-                <input
-                  className="input tabular"
-                  style={{ width: 110, padding: '5px 8px', textAlign: 'right' }}
-                  placeholder="0.00"
-                  value={deliveryFeeInput}
-                  onChange={(e) => setDeliveryFeeInput(e.target.value)}
-                />
-              </div>
-            )}
             <div
               style={{
                 display: 'flex',
@@ -1015,47 +977,46 @@ export function PosBillingPage({
       </div>
 
       {/* UNIT & QUANTITY PICKER MODAL */}
-      {activeProduct && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(26, 46, 64, 0.48)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 16,
-          }}
-          onClick={() => setActiveProduct(null)}
-        >
-          <div
-            className="card"
-            style={{ width: '100%', maxWidth: 420, padding: 20 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-              <ProductPhoto
-                name={activeProduct.name}
-                sku={activeProduct.sku}
-                categoryName={categoryNameById.get(activeProduct.categoryId)}
-                width={54}
-                height={54}
-                borderRadius={10}
-              />
-              <div>
-                <div style={{ fontWeight: 800, fontSize: 15 }}>{activeProduct.name}</div>
-                <div style={{ fontSize: 11, color: 'var(--pos-muted)' }} className="tabular">
-                  {activeProduct.sku} · Available: {activeProduct.stockByGodown[selectedGodownId] ?? 0}{' '}
-                  {activeProduct.baseUnit}
-                </div>
-              </div>
-            </div>
-
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 6 }}>
+      <ModalCard
+        open={Boolean(activeProduct)}
+        onClose={() => setActiveProduct(null)}
+        size="sm"
+        title={activeProduct?.name ?? 'Select Unit'}
+        codeBadge={activeProduct?.sku}
+        subtitle={
+          activeProduct
+            ? `Available: ${activeProduct.stockByGodown[selectedGodownId] ?? 0} ${activeProduct.baseUnit}`
+            : undefined
+        }
+        icon={
+          activeProduct ? (
+            <ProductPhoto
+              name={activeProduct.name}
+              sku={activeProduct.sku}
+              categoryName={categoryNameById.get(activeProduct.categoryId)}
+              width={40}
+              height={40}
+              borderRadius={8}
+            />
+          ) : undefined
+        }
+        footerRight={
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setActiveProduct(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={addActiveProductToBill}>
+              Add to Bill
+            </button>
+          </div>
+        }
+      >
+        {activeProduct && (
+          <div className="modal-section-card">
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
               Select Sales Unit
             </label>
-            <div style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
+            <div style={{ display: 'grid', gap: 6, marginBottom: 14 }}>
               {activeProduct.rates.map((r, idx) => (
                 <button
                   key={r.id || r.unitType}
@@ -1072,7 +1033,7 @@ export function PosBillingPage({
               ))}
             </div>
 
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 5 }}>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
               Quantity ({activeProduct.rates[selectedRateIdx]?.isLoose ? 'Decimal allowed' : 'Whole units'})
             </label>
             <input
@@ -1086,8 +1047,8 @@ export function PosBillingPage({
 
             <div
               style={{
-                marginTop: 12,
-                padding: 10,
+                marginTop: 14,
+                padding: 12,
                 borderRadius: 8,
                 background: 'var(--bg-inset)',
                 display: 'flex',
@@ -1106,92 +1067,61 @@ export function PosBillingPage({
                 )}
               </span>
             </div>
-
-            <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-              <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={addActiveProductToBill}>
-                Add to Bill
-              </button>
-              <button type="button" className="btn" onClick={() => setActiveProduct(null)}>
-                Cancel
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalCard>
 
       {/* FINALIZED BILL CONFIRMATION MODAL */}
-      {finalizedInvoice && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(26, 46, 64, 0.52)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 16,
-          }}
-          onClick={() => setFinalizedInvoice(null)}
-        >
-          <div
-            className="card"
-            style={{ width: '100%', maxWidth: 440, padding: 22 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-              <CheckCircle2 size={20} color="var(--pos-sage)" />
-              <div style={{ fontWeight: 800, fontSize: 16 }} className="tabular">
-                {finalizedInvoice.invoice_number}
-              </div>
-            </div>
-            <span className="pill pill-sage" style={{ marginBottom: 14 }}>
-              <Lock size={11} />
-              Finalized — Cannot be edited
-            </span>
-
-            <div
-              style={{
-                background: 'var(--bg-inset)',
-                padding: 12,
-                borderRadius: 10,
-                display: 'grid',
-                gap: 6,
-                marginBottom: 16,
-              }}
-              className="tabular"
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Bill Total</span>
-                <strong>{formatPaise(finalizedInvoice.total_amount_paise)}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Paid Now</span>
-                <strong style={{ color: 'var(--pos-sage)' }}>{formatPaise(finalizedInvoice.paid_amount_paise)}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--pos-due)' }}>
-                <span>Remaining Due (This Bill)</span>
-                <strong>{formatPaise(finalizedInvoice.due_amount_paise)}</strong>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8 }}>
+      <ModalCard
+        open={Boolean(finalizedInvoice)}
+        onClose={() => setFinalizedInvoice(null)}
+        size="sm"
+        title={finalizedInvoice?.invoice_number ?? 'Bill Finalized'}
+        statusPill={
+          <span className="pill pill-sage">
+            <Lock size={11} />
+            Locked · Finalized
+          </span>
+        }
+        icon={<CheckCircle2 size={20} color="var(--pos-sage)" />}
+        footerRight={
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setFinalizedInvoice(null)}>
+              New Bill
+            </button>
+            {finalizedInvoice && (
               <button
                 type="button"
                 className="btn btn-primary"
-                style={{ flex: 1 }}
                 onClick={() => printPosInvoice(finalizedInvoice)}
               >
                 <Printer size={14} />
                 Print Bill / Receipt
               </button>
-              <button type="button" className="btn" onClick={() => setFinalizedInvoice(null)}>
-                New Bill
-              </button>
+            )}
+          </div>
+        }
+      >
+        {finalizedInvoice && (
+          <div
+            className="modal-section-card tabular"
+            style={{ display: 'grid', gap: 8 }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Bill Total</span>
+              <strong>{formatPaise(finalizedInvoice.total_amount_paise)}</strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Paid Now</span>
+              <strong style={{ color: 'var(--pos-sage)' }}>{formatPaise(finalizedInvoice.paid_amount_paise)}</strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--pos-due)' }}>
+              <span>Remaining Due (This Bill)</span>
+              <strong>{formatPaise(finalizedInvoice.due_amount_paise)}</strong>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalCard>
     </>
   );
 }
