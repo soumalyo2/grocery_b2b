@@ -571,6 +571,67 @@ tr.clickable-row:hover td { background: rgba(222, 203, 183, 0.18); }
   box-shadow: 0 4px 12px rgba(26, 46, 64, 0.12);
 }
 
+/* Sticky Godown Inventory Table Card */
+.table-card {
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #E7E1D8;
+  border-radius: 12px;
+  overflow: hidden;
+  padding: 0;
+  box-shadow: var(--shadow-raised);
+}
+.table-scroll {
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 0;
+}
+.inv-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.inv-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: #F3EDE4;
+  border-bottom: 1px solid #DFD6C8;
+  padding: 12px 16px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #3A322A;
+}
+.inv-table tbody td {
+  padding: 14px 16px;
+  border-bottom: 1px solid #F0EBE3;
+  vertical-align: middle;
+  background: #FFFFFF;
+}
+.inv-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.inv-table tbody tr:hover td {
+  background: #FAF7F2;
+}
+.table-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  background: #FAF7F2;
+  border-top: 1px solid #E7E1D8;
+  font-size: 12px;
+  color: var(--pos-muted);
+}
+
 .btn { padding: 8px 14px; border-radius: 12px; border: 1px solid transparent; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .btn-primary { background: var(--accent-primary); color: #ffffff; }
 .btn-primary:hover { background: var(--accent-pressed); }
@@ -624,3 +685,23 @@ input[type="number"] {
 
 .login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #F7F6F2 0%, #1A2E40 100%); padding: 20px; }
 .login-card { background: var(--pos-surface); color: var(--pos-charcoal); border: 1px solid var(--pos-border); border-radius: 12px; padding: 30px; width: 100%; max-width: 420px; box-shadow: 0 20px 40px rgba(26, 46, 64, 0.2); }
+
+.btn-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2C2E35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.btn-menu-item:hover {
+  background: #F7F4EE;
+}

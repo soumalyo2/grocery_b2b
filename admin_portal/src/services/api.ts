@@ -64,6 +64,250 @@ export const adminApi = {
 
   getLedger: (token: string) => apiFetch<{ ledger: any[] }>('/api/admin/inventory/ledger', {}, token),
 
+  // Upgraded Godown Inventory V2 (/api/inventory)
+  getInventoryV2: (
+    token: string,
+    params: {
+      godownId?: string;
+      search?: string;
+      category?: string;
+      status?: 'all' | 'low' | 'out';
+      sort?: string;
+      order?: 'asc' | 'desc';
+      batchId?: string;
+      includeArchived?: boolean;
+      page?: number;
+      limit?: number;
+    }
+  ) => {
+    const p = new URLSearchParams();
+    if (params.godownId) p.set('godown_id', params.godownId);
+    if (params.search) p.set('search', params.search);
+    if (params.category) p.set('category', params.category);
+    if (params.status && params.status !== 'all') p.set('status', params.status);
+    if (params.sort) p.set('sort', params.sort);
+    if (params.order) p.set('order', params.order);
+    if (params.batchId) p.set('batch_id', params.batchId);
+    if (params.includeArchived) p.set('include_archived', 'true');
+    if (params.page) p.set('page', String(params.page));
+    if (params.limit) p.set('limit', String(params.limit));
+    const qs = p.toString();
+    return apiFetch<{
+      items: any[];
+      total: number;
+      page: number;
+      limit: number;
+      low_stock_count: number;
+      out_of_stock_count: number;
+      total_active_skus: number;
+      categories: any[];
+      godownId: string;
+    }>(`/api/inventory${qs ? `?${qs}` : ''}`, {}, token);
+  },
+
+  getInventoryMovements: (
+    token: string,
+    params: { godownId?: string; sku?: string; refId?: string; type?: string; limit?: number }
+  ) => {
+    const p = new URLSearchParams();
+    if (params.godownId) p.set('godown_id', params.godownId);
+    if (params.sku) p.set('sku', params.sku);
+    if (params.refId) p.set('ref_id', params.refId);
+    if (params.type) p.set('type', params.type);
+    if (params.limit) p.set('limit', String(params.limit));
+    const qs = p.toString();
+    return apiFetch<{ movements: any[] }>(`/api/inventory/movements${qs ? `?${qs}` : ''}`, {}, token);
+  },
+
+  getSkuReservations: (token: string, sku: string, godownId?: string) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<{ sku: string; holds: any[]; batches: any[] }>(
+      `/api/inventory/${encodeURIComponent(sku)}/reservations${qs}`,
+      {},
+      token
+    );
+  },
+
+  patchSkuDetails: (
+    token: string,
+    sku: string,
+    godownId: string | undefined,
+    payload: {
+      product_name?: string;
+      category?: string;
+      sales_unit?: string;
+      unit_weight_kg?: number;
+      godown_rate?: number;
+      reorder_level?: number;
+      reason?: string;
+    }
+  ) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<{ ok: boolean }>(`/api/inventory/${encodeURIComponent(sku)}${qs}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+
+  adjustSkuStock: (
+    token: string,
+    sku: string,
+    godownId: string | undefined,
+    payload: {
+      mode: 'add' | 'remove' | 'set_exact';
+      quantity: number;
+      reason: string;
+      note?: string;
+      batch_no?: string;
+      expiry_date?: string;
+      ref_type?: 'MANUAL_ADJUST' | 'GRN';
+    }
+  ) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<any>(`/api/inventory/${encodeURIComponent(sku)}/adjust${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+
+  clearSkuStock: (
+    token: string,
+    sku: string,
+    godownId: string | undefined,
+    payload: { reason: string; note?: string }
+  ) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<any>(`/api/inventory/${encodeURIComponent(sku)}/clear-stock${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+
+  deleteSku: (token: string, sku: string, godownId?: string) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<{ ok: boolean }>(`/api/inventory/${encodeURIComponent(sku)}${qs}`, {
+      method: 'DELETE',
+    }, token);
+  },
+
+  restoreSku: (token: string, sku: string, godownId?: string) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<{ ok: boolean }>(`/api/inventory/${encodeURIComponent(sku)}/restore${qs}`, {
+      method: 'POST',
+    }, token);
+  },
+
+  receiveStock: (
+    token: string,
+    godownId: string | undefined,
+    payload: {
+      sku: string;
+      quantity: number;
+      reason?: string;
+      note?: string;
+      batch_no?: string;
+      expiry_date?: string;
+    }
+  ) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<any>(`/api/inventory/receive${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+
+  clearAllGodown: (
+    token: string,
+    payload: {
+      godown_id: string;
+      mode: 'stock_only' | 'archive_products';
+      confirm_text: string;
+      reason: string;
+      note?: string;
+    }
+  ) =>
+    apiFetch<{ clearedCount: number; skippedSkus: string[]; batchRef: string }>(
+      '/api/inventory/clear-all',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deleteAllGodown: (
+    token: string,
+    payload: {
+      godown_id: string;
+      confirm_text: string;
+      reason: string;
+      note?: string;
+    }
+  ) =>
+    apiFetch<{ clearedCount: number; skippedSkus: string[]; batchRef: string }>(
+      '/api/inventory/delete-all',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  downloadInventoryExport: async (token: string, godownId: string, format: 'xlsx' | 'csv' | 'template') => {
+    const res = await fetch(
+      `${API_URL}/api/inventory/export?godown_id=${encodeURIComponent(godownId)}&format=${format}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'Export failed');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download =
+      format === 'template'
+        ? 'godown-import-template.xlsx'
+        : format === 'csv'
+        ? `godown-inventory-${godownId}.csv`
+        : `godown-inventory-${godownId}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
+  previewInventoryImport: async (
+    token: string,
+    params: { file: File; godownId: string; mode: string; sheetName?: string; columnMapping?: Record<string, string> }
+  ) => {
+    const fd = new FormData();
+    fd.append('file', params.file);
+    fd.append('godown_id', params.godownId);
+    fd.append('mode', params.mode);
+    if (params.sheetName) fd.append('sheet_name', params.sheetName);
+    if (params.columnMapping) fd.append('column_mapping', JSON.stringify(params.columnMapping));
+
+    const res = await fetch(`${API_URL}/api/inventory/import/preview`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Preview failed');
+    return data;
+  },
+
+  commitInventoryImport: (
+    token: string,
+    payload: { preview_token: string; skip_invalid: boolean; idempotency_key: string }
+  ) =>
+    apiFetch<{ batchId: string; insertedCount: number; updatedCount: number; failedCount: number }>(
+      '/api/inventory/import/commit',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  getImportHistory: (token: string, godownId: string) =>
+    apiFetch<{ batches: any[] }>(
+      `/api/inventory/import/history?godown_id=${encodeURIComponent(godownId)}`,
+      {},
+      token
+    ),
+
   getCategories: (token: string) => apiFetch<{ categories: any[] }>('/api/admin/categories', {}, token),
   createProduct: (token: string, payload: any) =>
     apiFetch<{ productId: string; sku: string; items: any[] }>('/api/admin/products', {

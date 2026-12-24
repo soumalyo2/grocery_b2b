@@ -8,6 +8,7 @@ import { adminRouter } from './routes/adminRoutes';
 import { superAdminRouter } from './routes/superAdminRoutes';
 import { eventsRouter } from './routes/eventsRoutes';
 import { invoiceRouter } from './routes/invoiceRoutes';
+import { inventoryRouter } from './routes/inventoryRoutes';
 import { AppError } from './services/authService';
 
 export function createApp() {
@@ -28,6 +29,7 @@ export function createApp() {
   app.use('/api/v1/super-admin', superAdminRouter);
   app.use('/api/events', eventsRouter);
   app.use('/api/v1/invoices', invoiceRouter);
+  app.use('/api/inventory', inventoryRouter);
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof AppError) {

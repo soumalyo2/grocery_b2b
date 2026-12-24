@@ -34,7 +34,7 @@ class SSEHub {
 
       if (client.role === 'LOCATION_ADMIN') {
         const isGlobalEvent =
-          event.type === 'PRODUCT_UPDATED' ||
+          (!event.locationId && event.type === 'PRODUCT_UPDATED') ||
           event.type === 'LOCATION_UPDATED' ||
           event.type === 'ADMIN_UPDATED' ||
           (!event.locationId && (event.type === 'RATE_UPDATED' || event.type === 'UNIT_UPDATED'));

@@ -330,7 +330,7 @@ export default function App() {
               <BranchInvoicesPage token={token} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
             )}
             {tab === 'inventory' && (
-              <InventoryPage token={token} location={location} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
+              <InventoryPage token={token} location={location} userRole={user?.role} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
             )}
             {tab === 'customers' && (
               <CustomersPage

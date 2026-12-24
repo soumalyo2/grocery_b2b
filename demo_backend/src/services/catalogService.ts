@@ -68,7 +68,7 @@ export function listGodownProducts(filters: {
   lowStockOnly?: boolean;
 }): GodownProductDto[] {
   const db = getDb();
-  const conditions: string[] = ['1=1'];
+  const conditions: string[] = ['COALESCE(gp.is_archived, 0) = 0'];
   const params: any[] = [];
 
   if (filters.locationId) {
