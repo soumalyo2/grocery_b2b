@@ -31,6 +31,7 @@ import {
   ReservationsPopoverModal,
 } from '../components/InventoryActionModals';
 import { InventoryImportModal } from '../components/InventoryImportModal';
+import { ModalCard } from '../components/ModalCard';
 import { formatUnitQty } from '../utils/unitFormat';
 
 type SortKey = 'default' | 'name' | 'rate' | 'available' | 'reserved' | 'sku';
@@ -113,6 +114,11 @@ export function InventoryPage({
   const [clearAllMode, setClearAllMode] = useState<'stock_only' | 'archive_products' | null>(null);
   const [detailModal, setDetailModal] = useState<{ item: any; editMode: boolean } | null>(null);
   const [reservationsModalItem, setReservationsModalItem] = useState<any | null>(null);
+  const [quarantineItem, setQuarantineItem] = useState<any | null>(null);
+  const [quarQty, setQuarQty] = useState('');
+  const [quarReason, setQuarReason] = useState('Returned to supplier');
+  const [quarRefDoc, setQuarRefDoc] = useState('');
+  const [quarSubmitting, setQuarSubmitting] = useState(false);
 
   const exportRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -1169,6 +1175,24 @@ export function InventoryPage({
                               {isOut && <AlertTriangle size={12} />}
                               {formatUnitQty(avail, item.salesUnit)}
                             </span>
+                            {(item.damagedQuarantineQty ?? 0) > 0 && (
+                              <div style={{ marginTop: 4 }}>
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    padding: '2px 7px',
+                                    borderRadius: 6,
+                                    background: '#FDF0EE',
+                                    color: '#B44332',
+                                    border: '1px solid #F2CBC4',
+                                  }}
+                                >
+                                  Quarantine: {formatUnitQty(item.damagedQuarantineQty, item.salesUnit)}
+                                </span>
+                              </div>
+                            )}
                           </td>
 
                           <td style={{ textAlign: 'right' }}>
@@ -1608,6 +1632,22 @@ export function InventoryPage({
             >
               <Printer size={14} /> Print Shelf Label
             </button>
+            {(rowMenu.item.damagedQuarantineQty ?? 0) > 0 && (
+              <button
+                type="button"
+                className="btn-menu-item"
+                style={{ color: '#B44332' }}
+                onClick={() => {
+                  const target = rowMenu.item;
+                  setRowMenu(null);
+                  setQuarantineItem(target);
+                  setQuarQty(String(target.damagedQuarantineQty));
+                  setQuarRefDoc('');
+                }}
+              >
+                <AlertTriangle size={14} /> Release / Write-Off Quarantine
+              </button>
+            )}
             {!rowMenu.item.isArchived && (
               <button
                 type="button"
@@ -1742,6 +1782,66 @@ export function InventoryPage({
           location={location}
           onClose={() => setReservationsModalItem(null)}
         />
+      )}
+
+      {quarantineItem && (
+        <ModalCard
+          open={true}
+          onClose={() => setQuarantineItem(null)}
+          size="lg"
+          title="Release / Write-Off Quarantine"
+          subtitle={`${quarantineItem.name} (${quarantineItem.sku}) · In Quarantine: ${formatUnitQty(quarantineItem.damagedQuarantineQty, quarantineItem.salesUnit)}`}
+          icon={<AlertTriangle size={18} />}
+          footerRight={
+            <>
+              <button type="button" className="btn btn-outline" onClick={() => setQuarantineItem(null)}>Cancel</button>
+              <button type="submit" form="quarantine-out-form" className="btn btn-danger" disabled={quarSubmitting}>
+                {quarSubmitting ? 'Logging...' : 'Confirm Quarantine Exit'}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="quarantine-out-form"
+            style={{ display: 'grid', gap: 12 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setQuarSubmitting(true);
+              try {
+                await adminApi.quarantineOut(token, quarantineItem.sku, godownId, {
+                  quantity: Number(quarQty),
+                  reason: quarReason,
+                  reference_doc: quarRefDoc.trim(),
+                });
+                showToast(`Logged QUARANTINE_OUT for ${quarantineItem.sku}`);
+                setQuarantineItem(null);
+                await loadStock();
+                onDataChanged();
+              } catch (err: any) {
+                showToast(err?.message || 'Quarantine exit failed', 'err');
+              } finally {
+                setQuarSubmitting(false);
+              }
+            }}
+          >
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Quantity ({quarantineItem.salesUnit}) *</label>
+              <input className="input" type="number" min="1" max={quarantineItem.damagedQuarantineQty} style={{ width: '100%' }} value={quarQty} onChange={(e) => setQuarQty(e.target.value)} required />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Reason *</label>
+              <select className="select" style={{ width: '100%' }} value={quarReason} onChange={(e) => setQuarReason(e.target.value)}>
+                <option value="Returned to supplier">Returned to supplier</option>
+                <option value="Authorized write-off / disposal">Authorized write-off / disposal</option>
+                <option value="Downgraded / Salvage">Downgraded / Salvage</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Reference Document # *</label>
+              <input className="input" style={{ width: '100%' }} value={quarRefDoc} onChange={(e) => setQuarRefDoc(e.target.value)} placeholder="e.g. RTN-2026-042" required />
+            </div>
+          </form>
+        </ModalCard>
       )}
     </div>
   );

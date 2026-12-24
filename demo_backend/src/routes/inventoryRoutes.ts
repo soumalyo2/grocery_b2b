@@ -19,6 +19,7 @@ import {
   updateInventorySkuDetails,
   type ImportMode,
 } from '../services/inventoryUpgradeService';
+import { quarantineOut } from '../services/truckDistributionService';
 import { AppError } from '../services/authService';
 
 export const inventoryRouter = Router();
@@ -355,6 +356,39 @@ inventoryRouter.post('/:sku/clear-stock', (req, res, next) => {
       actorRole: req.user!.role,
     });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+inventoryRouter.post('/:sku/quarantine-out', (req, res, next) => {
+  try {
+    const godownId = resolveGodown(req, res);
+    if (!godownId) return;
+    const parsed = z
+      .object({
+        quantity: z.number().int().positive(),
+        reason: z.string().trim().min(2),
+        reference_doc: z.string().trim().min(2),
+        attachment_ids: z.array(z.string()).optional(),
+        note: z.string().optional(),
+      })
+      .parse(req.body);
+
+    const sku = Array.isArray(req.params.sku) ? req.params.sku[0] : req.params.sku;
+    res.json(
+      quarantineOut({
+        godownId,
+        sku,
+        quantity: parsed.quantity,
+        reason: parsed.reason,
+        referenceDoc: parsed.reference_doc,
+        attachmentIds: parsed.attachment_ids,
+        note: parsed.note,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+      })
+    );
   } catch (err) {
     next(err);
   }

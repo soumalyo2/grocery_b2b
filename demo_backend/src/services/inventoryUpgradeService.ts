@@ -131,7 +131,7 @@ export function getInventoryList(params: {
         p.sku, p.name, p.variety, p.category_id, p.description, p.image_key, p.is_active as is_global_active,
         c.name as category_name,
         l.name as location_name, l.code as location_code,
-        i.available_qty, i.reserved_qty, i.low_stock_threshold
+        i.available_qty, i.reserved_qty, i.low_stock_threshold, COALESCE(i.damaged_quarantine_qty, 0) as damaged_quarantine_qty
       FROM godown_products gp
       JOIN products p ON gp.product_id = p.id
       JOIN categories c ON p.category_id = c.id
@@ -168,6 +168,7 @@ export function getInventoryList(params: {
     deletedAt: r.deleted_at ?? null,
     availableSalesQty: r.available_qty,
     reservedSalesQty: r.reserved_qty,
+    damagedQuarantineQty: r.damaged_quarantine_qty ?? 0,
     lowStockThreshold: r.low_stock_threshold,
     isLowStock: r.available_qty > 0 && r.available_qty <= r.low_stock_threshold,
     isOutOfStock: r.available_qty <= 0,
@@ -1189,7 +1190,7 @@ export async function previewInventoryImport(input: {
   const existingRows = db
     .prepare(`
       SELECT p.sku, p.name, gp.sales_unit, gp.conversion_factor_millis, gp.rate_paise,
-             i.available_qty, i.reserved_qty, i.low_stock_threshold
+             i.available_qty, i.reserved_qty, i.low_stock_threshold, COALESCE(i.damaged_quarantine_qty, 0) as damaged_quarantine_qty
       FROM godown_products gp
       JOIN products p ON gp.product_id = p.id
       JOIN inventory i ON i.godown_product_id = gp.id

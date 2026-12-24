@@ -37,7 +37,12 @@ authRouter.post('/login', (req, res, next) => {
   try {
     const parsed = loginSchema.parse(req.body);
     const portalRole = req.headers['x-portal-role'] as UserRole | undefined;
-    const allowedRoles = portalRole ? [portalRole] : undefined;
+    const allowedRoles: UserRole[] | undefined =
+      portalRole === 'LOCATION_ADMIN'
+        ? ['LOCATION_ADMIN', 'GODOWN_STAFF']
+        : portalRole
+        ? [portalRole]
+        : undefined;
     const result = loginUser(parsed.phone, parsed.password, allowedRoles);
     res.json(result);
   } catch (err) {

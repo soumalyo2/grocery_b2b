@@ -1,4 +1,5 @@
 import express from 'express';
+import path from 'node:path';
 import cors from 'cors';
 import { ZodError } from 'zod';
 import { env } from './config/env';
@@ -9,6 +10,16 @@ import { superAdminRouter } from './routes/superAdminRoutes';
 import { eventsRouter } from './routes/eventsRoutes';
 import { invoiceRouter } from './routes/invoiceRoutes';
 import { inventoryRouter } from './routes/inventoryRoutes';
+import { uploadRouter } from './routes/uploadRoutes';
+import { hubRouter, staffRouter } from './routes/staffRoutes';
+import {
+  allocationRouter,
+  grnRouter,
+  networkStockRouter,
+  stockMovementRouter,
+  truckLoadRouter,
+} from './routes/truckRoutes';
+import { customerHubRouter } from './routes/customerHubRoutes';
 import { AppError } from './services/authService';
 
 export function createApp() {
@@ -16,6 +27,7 @@ export function createApp() {
 
   app.use(cors({ origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',') }));
   app.use(express.json({ limit: '1mb' }));
+  app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'bulk-grocery-demo-backend', timestamp: new Date().toISOString() });
@@ -30,6 +42,15 @@ export function createApp() {
   app.use('/api/events', eventsRouter);
   app.use('/api/v1/invoices', invoiceRouter);
   app.use('/api/inventory', inventoryRouter);
+  app.use('/api/uploads', uploadRouter);
+  app.use('/api/staff', staffRouter);
+  app.use('/api/hub', hubRouter);
+  app.use('/api/truck-loads', truckLoadRouter);
+  app.use('/api/allocations', allocationRouter);
+  app.use('/api/grns', grnRouter);
+  app.use('/api/network-stock', networkStockRouter);
+  app.use('/api/stock-movements', stockMovementRouter);
+  app.use('/api/customers', customerHubRouter);
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof AppError) {

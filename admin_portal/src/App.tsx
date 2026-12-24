@@ -12,6 +12,12 @@ import {
   LogOut,
   FileText,
   Banknote,
+  Truck,
+  ClipboardCheck,
+  UserCog,
+  Sun,
+  Moon,
+  Monitor,
 } from 'lucide-react';
 import { API_URL, adminApi, formatRupees } from './services/api';
 import { LoginPage } from './pages/LoginPage';
@@ -21,14 +27,36 @@ import { InventoryPage } from './pages/InventoryPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { AuditLogsPage, ComplaintsPage, ReportsPage } from './pages/CatalogReportsAuditPage';
 import { AdminAssistedOrderPage, BranchInvoicesPage, DueCollectionsPage } from './pages/PosOperationsPage';
+import { OperationsOverviewPage } from './pages/OperationsOverviewPage';
+import { ReceivingGrnPage } from './pages/ReceivingGrnPage';
+import { StaffManagementPage } from './pages/StaffManagementPage';
+import { GodownStaffPortal } from './pages/GodownStaffPortal';
+import { ModalCard } from './components/ModalCard';
 
-type NavTab = 'dashboard' | 'bookings' | 'assisted' | 'invoices' | 'inventory' | 'customers' | 'dues' | 'complaints' | 'reports' | 'audit';
+type NavTab =
+  | 'dashboard'
+  | 'ops'
+  | 'incoming'
+  | 'receiving'
+  | 'staff'
+  | 'bookings'
+  | 'assisted'
+  | 'invoices'
+  | 'inventory'
+  | 'customers'
+  | 'dues'
+  | 'complaints'
+  | 'reports'
+  | 'audit';
 
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('admin_token'));
   const [user, setUser] = useState<any | null>(null);
   const [booting, setBooting] = useState(Boolean(localStorage.getItem('admin_token')));
   const [tab, setTab] = useState<NavTab>('dashboard');
+  const [selectedAllocId, setSelectedAllocId] = useState<string | undefined>(undefined);
+  const [preselectedCustomerId, setPreselectedCustomerId] = useState<string | undefined>(undefined);
+  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>(() => (localStorage.getItem('admin_theme') as any) || 'light');
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [sseConnected, setSseConnected] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(new Date().toLocaleTimeString('en-IN'));
@@ -46,8 +74,21 @@ export default function App() {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
-    document.documentElement.removeAttribute('data-theme');
-  }, []);
+    localStorage.setItem('admin_theme', themeMode);
+    const apply = () => {
+      const isDark =
+        themeMode === 'dark' ||
+        (themeMode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (isDark) document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+    };
+    apply();
+    if (themeMode === 'system') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+  }, [themeMode]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -81,9 +122,11 @@ export default function App() {
     adminApi
       .me(token)
       .then(async (res) => {
-        if (res.user.role !== 'LOCATION_ADMIN' && res.user.role !== 'SUPER_ADMIN') throw new Error('Unauthorized');
+        if (!['LOCATION_ADMIN', 'SUPER_ADMIN', 'GODOWN_STAFF'].includes(res.user.role)) throw new Error('Unauthorized');
         setUser(res.user);
-        await loadDashboard(token);
+        if (res.user.role !== 'GODOWN_STAFF') {
+          await loadDashboard(token);
+        }
       })
       .catch(() => {
         localStorage.removeItem('admin_token');
@@ -119,7 +162,9 @@ export default function App() {
     localStorage.setItem('admin_token', newToken);
     setToken(newToken);
     setUser(newUser);
-    await loadDashboard(newToken);
+    if (newUser.role !== 'GODOWN_STAFF') {
+      await loadDashboard(newToken);
+    }
   };
 
   const handleLogout = async () => {
@@ -133,6 +178,9 @@ export default function App() {
 
   if (booting) return <div style={{ padding: 40, textAlign: 'center' }}>Loading Godown Admin Portal...</div>;
   if (!token || !user) return <LoginPage onLogin={handleLogin} />;
+  if (user.role === 'GODOWN_STAFF') {
+    return <GodownStaffPortal token={token} user={user} onLogout={handleLogout} />;
+  }
 
   const fmtBadge = (n: number) => (n > 0 ? String(n).padStart(2, '0') : undefined);
 
@@ -144,7 +192,19 @@ export default function App() {
     {
       id: 'overview',
       label: 'Overview',
-      items: [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+      items: [
+        { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        { id: 'ops', label: 'Operations Overview', icon: ClipboardCheck },
+      ],
+    },
+    {
+      id: 'receiving',
+      label: 'Trucks & Receiving',
+      items: [
+        { id: 'incoming', label: 'Incoming Deliveries', icon: Truck },
+        { id: 'receiving', label: 'Receiving & GRN', icon: ClipboardCheck },
+        { id: 'staff', label: 'Staff Management', icon: UserCog },
+      ],
     },
     {
       id: 'orders',
@@ -276,6 +336,32 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            <div style={{ display: 'inline-flex', border: '1px solid var(--pos-border)', borderRadius: 8, overflow: 'hidden' }}>
+              {(
+                [
+                  { id: 'light', icon: <Sun size={13} />, title: 'Light mode' },
+                  { id: 'dark', icon: <Moon size={13} />, title: 'Dark mode' },
+                  { id: 'system', icon: <Monitor size={13} />, title: 'System mode' },
+                ] as const
+              ).map((tm) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  title={tm.title}
+                  onClick={() => setThemeMode(tm.id)}
+                  style={{
+                    padding: '5px 8px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: themeMode === tm.id ? '#1A2E40' : 'transparent',
+                    color: themeMode === tm.id ? '#FFFFFF' : 'var(--pos-muted)',
+                  }}
+                >
+                  {tm.icon}
+                </button>
+              ))}
+            </div>
+
             <button type="button" className="kbd-trigger" onClick={() => setShowQuickSearch(true)}>
               <Search size={14} />
               <span>Search</span>
@@ -316,6 +402,40 @@ export default function App() {
                 onOpenInventory={() => setTab('inventory')}
               />
             )}
+            {tab === 'ops' && (
+              <OperationsOverviewPage
+                token={token}
+                refreshSignal={refreshSignal}
+                onOpenReceiving={(allocId) => {
+                  setSelectedAllocId(allocId);
+                  setTab('receiving');
+                }}
+                onOpenStaff={() => setTab('staff')}
+                onOpenInventory={() => setTab('inventory')}
+              />
+            )}
+            {tab === 'incoming' && (
+              <ReceivingGrnPage
+                token={token}
+                location={location}
+                mode="incoming"
+                refreshSignal={refreshSignal}
+                onDataChanged={() => loadDashboard(token)}
+              />
+            )}
+            {tab === 'receiving' && (
+              <ReceivingGrnPage
+                token={token}
+                location={location}
+                mode="receiving"
+                refreshSignal={refreshSignal}
+                initialAllocationId={selectedAllocId}
+                onDataChanged={() => loadDashboard(token)}
+              />
+            )}
+            {tab === 'staff' && (
+              <StaffManagementPage token={token} location={location} refreshSignal={refreshSignal} />
+            )}
             {tab === 'bookings' && (
               <BookingsPage token={token} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
             )}
@@ -323,6 +443,7 @@ export default function App() {
               <AdminAssistedOrderPage
                 token={token}
                 locationId={location?.id || user?.locationId}
+                initialCustomerId={preselectedCustomerId}
                 onDataChanged={() => loadDashboard(token)}
               />
             )}
@@ -335,12 +456,25 @@ export default function App() {
             {tab === 'customers' && (
               <CustomersPage
                 token={token}
+                location={location}
                 refreshSignal={refreshSignal}
-                locationName={location?.name || user?.locationName || undefined}
+                onNavigateCreateOrder={(customerId) => {
+                  setPreselectedCustomerId(customerId);
+                  setTab('assisted');
+                }}
+                onNavigateDueCollections={(customerId) => {
+                  setPreselectedCustomerId(customerId);
+                  setTab('dues');
+                }}
               />
             )}
             {tab === 'dues' && (
-              <DueCollectionsPage token={token} refreshSignal={refreshSignal} onDataChanged={() => loadDashboard(token)} />
+              <DueCollectionsPage
+                token={token}
+                refreshSignal={refreshSignal}
+                initialCustomerId={preselectedCustomerId}
+                onDataChanged={() => loadDashboard(token)}
+              />
             )}
             {tab === 'complaints' && <ComplaintsPage token={token} refreshSignal={refreshSignal} />}
             {tab === 'reports' && metrics && <ReportsPage metrics={metrics} />}
@@ -350,35 +484,36 @@ export default function App() {
       </div>
 
       {showNotifs && (
-        <div className="drawer-backdrop" onClick={() => setShowNotifs(false)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 700 }}>Hub Alerts & Notifications</h2>
-              <button className="btn btn-outline" onClick={() => setShowNotifs(false)}>Close</button>
-            </div>
-            {notifications.length === 0 ? (
-              <div className="empty-state">No alerts for this hub yet.</div>
-            ) : (
-              <div style={{ display: 'grid', gap: 8 }}>
-                {notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className="shift-row"
-                    onClick={() => {
-                      setShowNotifs(false);
-                      setTab('bookings');
-                    }}
-                  >
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{n.title}</div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>{n.message}</div>
-                    </div>
+        <ModalCard
+          open={true}
+          onClose={() => setShowNotifs(false)}
+          size="md"
+          title="Hub Alerts & Notifications"
+          icon={<Bell size={18} />}
+          footerRight={<button type="button" className="btn btn-outline" onClick={() => setShowNotifs(false)}>Close</button>}
+        >
+          {notifications.length === 0 ? (
+            <div className="empty-state">No alerts for this hub yet.</div>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {notifications.map((n) => (
+                <div
+                  key={n.id}
+                  className="shift-row"
+                  onClick={() => {
+                    setShowNotifs(false);
+                    setTab('bookings');
+                  }}
+                >
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{n.title}</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>{n.message}</div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </ModalCard>
       )}
 
       {showQuickSearch && (

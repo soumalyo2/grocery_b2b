@@ -188,6 +188,68 @@ export const crmApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }, token),
+
+  uploadMedia: async (token: string, file: File, entityType: string, entityId: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('entity_type', entityType);
+    fd.append('entity_id', entityId);
+    const res = await fetch(`${API_URL}/api/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    return data as { attachment: { id: string; url: string } };
+  },
+
+  getTruckLoads: (token: string, status?: string) =>
+    apiFetch<{ truckLoads: any[] }>(`/api/truck-loads${status ? `?status=${encodeURIComponent(status)}` : ''}`, {}, token),
+  getTruckLoadDetail: (token: string, id: string) =>
+    apiFetch<{ truckLoad: any }>(`/api/truck-loads/${id}`, {}, token),
+  createTruckLoad: (token: string, payload: any) =>
+    apiFetch<{ truckLoad: any }>('/api/truck-loads', { method: 'POST', body: JSON.stringify(payload) }, token),
+  dispatchTruckLoad: (token: string, id: string) =>
+    apiFetch<{ truckLoad: any }>(`/api/truck-loads/${id}/dispatch`, { method: 'POST' }, token),
+  cancelTruckLoad: (token: string, id: string, reason: string) =>
+    apiFetch<{ ok: boolean }>(`/api/truck-loads/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }, token),
+  reallocateTruckLoad: (
+    token: string,
+    truckId: string,
+    payload: { truck_load_item_id: string; from_godown_id: string; to_godown_id: string; moved_qty: number; reason: string }
+  ) => apiFetch<{ ok: boolean }>(`/api/truck-loads/${truckId}/reallocate`, { method: 'POST', body: JSON.stringify(payload) }, token),
+
+  getAllocations: (token: string, status?: string) =>
+    apiFetch<{ allocations: any[] }>(`/api/allocations${status ? `?status=${encodeURIComponent(status)}` : ''}`, {}, token),
+  resolveAllocationStock: (token: string, id: string, payload: { action: string; approve_excess_qty?: number; note?: string }) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/resolve-stock`, { method: 'POST', body: JSON.stringify(payload) }, token),
+  resolveAllocationClaim: (token: string, id: string, payload: any) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/resolve-claim`, { method: 'POST', body: JSON.stringify(payload) }, token),
+
+  getNetworkStock: (token: string, params?: { search?: string; category?: string; page?: number; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (params?.search) p.set('search', params.search);
+    if (params?.category) p.set('category', params.category);
+    if (params?.page) p.set('page', String(params.page));
+    if (params?.limit) p.set('limit', String(params.limit));
+    const qs = p.toString();
+    return apiFetch<{ godowns: any[]; rows: any[]; total: number; page: number; limit: number; categories: any[] }>(
+      `/api/network-stock${qs ? `?${qs}` : ''}`,
+      {},
+      token
+    );
+  },
+  getNetworkSkuInTransit: (token: string, sku: string) =>
+    apiFetch<{ sku: string; stops: any[] }>(`/api/network-stock/${encodeURIComponent(sku)}/in-transit`, {}, token),
+  getScopedStockMovements: (token: string, params?: { sku?: string; refType?: string; truckLoadId?: string }) => {
+    const p = new URLSearchParams();
+    if (params?.sku) p.set('sku', params.sku);
+    if (params?.refType) p.set('ref_type', params.refType);
+    if (params?.truckLoadId) p.set('truck_load_id', params.truckLoadId);
+    const qs = p.toString();
+    return apiFetch<{ movements: any[] }>(`/api/stock-movements${qs ? `?${qs}` : ''}`, {}, token);
+  },
 };
 
 export function formatRupees(paise: number | undefined | null): string {

@@ -44,6 +44,13 @@ class SSEHub {
         continue;
       }
 
+      if (client.role === 'GODOWN_STAFF') {
+        if (event.locationId && event.locationId === client.locationId) {
+          this.sendToClient(client, event);
+        }
+        continue;
+      }
+
       if (client.role === 'CUSTOMER') {
         if (
           event.type === 'BOOKING_CREATED' ||

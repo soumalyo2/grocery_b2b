@@ -15,6 +15,9 @@ import {
   ShieldCheck,
   Search,
   LogOut,
+  Sun,
+  Moon,
+  Monitor,
 } from 'lucide-react';
 import { API_URL, crmApi, formatRupees } from './services/api';
 import { LoginPage } from './pages/LoginPage';
@@ -27,9 +30,15 @@ import {
   DeliveryRulesPage,
   GlobalAuditLogsPage,
 } from './pages/GlobalReportsAuditPage';
+import { TruckLoadsPage } from './pages/TruckLoadsPage';
+import { NetworkStockPage } from './pages/NetworkStockPage';
+import { DiscrepancyClaimsPage } from './pages/DiscrepancyClaimsPage';
 
 type Tab =
   | 'dashboard'
+  | 'truck_loads'
+  | 'network_stock'
+  | 'claims'
   | 'bookings'
   | 'stock_conflicts'
   | 'cancellations'
@@ -44,6 +53,9 @@ type Tab =
 
 const BREADCRUMBS: Record<Tab, string> = {
   dashboard: 'Overview / Global Ecosystem',
+  truck_loads: 'Truck Distribution / Truck Loads & Dispatch',
+  network_stock: 'Truck Distribution / Network Stock Matrix',
+  claims: 'Truck Distribution / Discrepancy & Claims',
   bookings: 'Orders & Fulfilment / All Bookings',
   stock_conflicts: 'Orders & Fulfilment / Stock Alerts',
   cancellations: 'Orders & Fulfilment / Cancellations',
@@ -62,6 +74,7 @@ export default function App() {
   const [user, setUser] = useState<any | null>(null);
   const [booting, setBooting] = useState(Boolean(localStorage.getItem('crm_token')));
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>(() => (localStorage.getItem('crm_theme') as any) || 'light');
   const [locationFilter, setLocationFilter] = useState('');
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [sseConnected, setSseConnected] = useState(false);
@@ -82,6 +95,23 @@ export default function App() {
   const [quickQuery, setQuickQuery] = useState('');
   const [quickBookings, setQuickBookings] = useState<any[]>([]);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem('crm_theme', themeMode);
+    const apply = () => {
+      const isDark =
+        themeMode === 'dark' ||
+        (themeMode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (isDark) document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+    };
+    apply();
+    if (themeMode === 'system') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+  }, [themeMode]);
 
   const syncBadges = useCallback(async (authToken: string) => {
     try {
@@ -214,8 +244,11 @@ export default function App() {
     },
     {
       id: 'warehouse',
-      label: 'Warehouse & Catalogue',
+      label: 'Warehouse & Distribution',
       items: [
+        { id: 'truck_loads', label: 'Truck Loads & Dispatch', icon: Truck },
+        { id: 'network_stock', label: 'Network Stock', icon: Boxes },
+        { id: 'claims', label: 'Discrepancy & Claims', icon: AlertTriangle },
         { id: 'locations', label: 'Godowns & Pincodes', icon: MapPin },
         { id: 'inventory', label: 'Inventory & Transfers', icon: Boxes },
         { id: 'catalog', label: 'Catalogue, Units & Rates', icon: Tags },
@@ -341,6 +374,32 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            <div style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+              {(
+                [
+                  { id: 'light', icon: <Sun size={13} />, title: 'Light mode' },
+                  { id: 'dark', icon: <Moon size={13} />, title: 'Dark mode' },
+                  { id: 'system', icon: <Monitor size={13} />, title: 'System mode' },
+                ] as const
+              ).map((tm) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  title={tm.title}
+                  onClick={() => setThemeMode(tm.id)}
+                  style={{
+                    padding: '5px 8px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: themeMode === tm.id ? '#1A2E40' : 'transparent',
+                    color: themeMode === tm.id ? '#FFFFFF' : 'var(--muted)',
+                  }}
+                >
+                  {tm.icon}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               className="kbd-trigger"
@@ -382,6 +441,15 @@ export default function App() {
                 onChangeLocationFilter={setLocationFilter}
                 onNavigate={(nextTab) => setTab(nextTab as Tab)}
               />
+            )}
+            {tab === 'truck_loads' && (
+              <TruckLoadsPage token={token} refreshSignal={refreshSignal} />
+            )}
+            {tab === 'network_stock' && (
+              <NetworkStockPage token={token} refreshSignal={refreshSignal} />
+            )}
+            {tab === 'claims' && (
+              <DiscrepancyClaimsPage token={token} refreshSignal={refreshSignal} />
             )}
             {tab === 'bookings' && (
               <GlobalBookingsPage token={token} refreshSignal={refreshSignal} />

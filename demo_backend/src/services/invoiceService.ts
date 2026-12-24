@@ -399,6 +399,20 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       );
     }
 
+    db.prepare(`
+      INSERT INTO customer_due_ledger (
+        id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
+      ) VALUES (?, ?, ?, 'ORDER_INVOICE', 'ORDER', ?, ?, ?, ?)
+    `).run(uuidv4(), resolvedCustomerId, payload.godownId, invoiceNumber, totalAmountPaise, `Order invoice ${invoiceNumber}`, actor.id);
+
+    if (paidAmountPaise > 0) {
+      db.prepare(`
+        INSERT INTO customer_due_ledger (
+          id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
+        ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?)
+      `).run(uuidv4(), resolvedCustomerId, payload.godownId, invoiceNumber, -paidAmountPaise, `Payment on ${invoiceNumber}`, actor.id);
+    }
+
     recordAudit({
       actorId: actor.id,
       actorRole: actor.role,
@@ -488,6 +502,12 @@ export function collectDueInstallment(
           updated_at = datetime('now')
       WHERE id = ?
     `).run(amountPaise, invoice.customer_id);
+
+    db.prepare(`
+      INSERT INTO customer_due_ledger (
+        id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
+      ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?)
+    `).run(uuidv4(), invoice.customer_id, invoice.godown_id, invoice.invoice_number, -amountPaise, payload.notes?.trim() || `Due collection for ${invoice.invoice_number}`, actor.id);
 
     recordAudit({
       actorId: actor.id,

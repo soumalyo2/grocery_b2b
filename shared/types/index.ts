@@ -1,5 +1,6 @@
-export type UserRole = 'CUSTOMER' | 'LOCATION_ADMIN' | 'STAFF' | 'SUPER_ADMIN';
+export type UserRole = 'CUSTOMER' | 'LOCATION_ADMIN' | 'STAFF' | 'GODOWN_STAFF' | 'SUPER_ADMIN';
 export * from './pos';
+export * from './truck';
 
 export type BookingStatus =
   | 'PENDING'

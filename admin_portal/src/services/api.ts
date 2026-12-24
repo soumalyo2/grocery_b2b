@@ -393,6 +393,201 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }, token),
+
+  uploadMedia: async (token: string, file: File | Blob, entityType: string, entityId: string, godownId?: string) => {
+    const fd = new FormData();
+    fd.append('file', file, file instanceof File ? file.name : 'evidence.jpg');
+    fd.append('entity_type', entityType);
+    fd.append('entity_id', entityId);
+    if (godownId) fd.append('godown_id', godownId);
+    const res = await fetch(`${API_URL}/api/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    return data as { attachment: { id: string; url: string; mimeType: string; sizeBytes: number } };
+  },
+
+  getHubDashboard: (token: string) =>
+    apiFetch<{ kpis: { incomingToday: number; awaitingVerification: number; openDiscrepancies: number; activeStaff: number }; priorityQueue: any[] }>(
+      '/api/hub/dashboard',
+      {},
+      token
+    ),
+
+  getStaff: (token: string, params?: { isActive?: boolean; search?: string }) => {
+    const p = new URLSearchParams();
+    if (typeof params?.isActive === 'boolean') p.set('is_active', String(params.isActive));
+    if (params?.search) p.set('search', params.search);
+    const qs = p.toString();
+    return apiFetch<{ staff: any[] }>(`/api/staff${qs ? `?${qs}` : ''}`, {}, token);
+  },
+  createStaff: (token: string, payload: { name: string; phone: string; password?: string; staff_code?: string; godown_id?: string }) =>
+    apiFetch<{ staff: any }>('/api/staff', { method: 'POST', body: JSON.stringify(payload) }, token),
+  updateStaff: (token: string, id: string, payload: { name?: string; phone?: string; password?: string }) =>
+    apiFetch<{ ok: boolean }>(`/api/staff/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }, token),
+  setStaffStatus: (token: string, id: string, isActive: boolean) =>
+    apiFetch<{ ok: boolean }>(`/api/staff/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active: isActive }) }, token),
+  getStaffActivity: (token: string, id: string) =>
+    apiFetch<{ staff: any; tasks: any[]; revisions: any[] }>(`/api/staff/${id}/activity`, {}, token),
+
+  getTruckLoads: (token: string, status?: string) =>
+    apiFetch<{ truckLoads: any[] }>(`/api/truck-loads${status ? `?status=${encodeURIComponent(status)}` : ''}`, {}, token),
+  getTruckLoadDetail: (token: string, id: string) =>
+    apiFetch<{ truckLoad: any }>(`/api/truck-loads/${id}`, {}, token),
+
+  getAllocations: (token: string, status?: string) =>
+    apiFetch<{ allocations: any[] }>(`/api/allocations${status ? `?status=${encodeURIComponent(status)}` : ''}`, {}, token),
+  markAllocationArrived: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/arrive`, { method: 'POST' }, token),
+  refuseAllocation: (token: string, id: string, payload: { reason: string; return_doc_url?: string; attachment_ids?: string[] }) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/refuse`, { method: 'POST', body: JSON.stringify(payload) }, token),
+  assignAllocationStaff: (token: string, id: string, payload: { lead_staff_id: string; helper_ids?: string[]; reassign_reason?: string }) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/assign`, { method: 'POST', body: JSON.stringify(payload) }, token),
+  startUnloading: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/start-unloading`, { method: 'POST' }, token),
+  submitStaffCount: (
+    token: string,
+    id: string,
+    payload: {
+      good_qty: number;
+      damaged_qty: number;
+      weighbridge_weight_kg?: number;
+      attachment_ids?: string[];
+      note?: string;
+      client_submission_id?: string;
+    }
+  ) => apiFetch<{ ok: boolean; idempotentReplay?: boolean; weightVariancePct?: number | null }>(`/api/allocations/${id}/count`, { method: 'POST', body: JSON.stringify(payload) }, token),
+  requestRecount: (token: string, id: string, reason: string) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/request-recount`, { method: 'POST', body: JSON.stringify({ reason }) }, token),
+  reopenCount: (token: string, id: string, reason: string) =>
+    apiFetch<{ ok: boolean }>(`/api/allocations/${id}/reopen-count`, { method: 'POST', body: JSON.stringify({ reason }) }, token),
+  approveAllocationGrn: (
+    token: string,
+    id: string,
+    payload: {
+      approve_idempotency_key: string;
+      approved_good_qty?: number;
+      approved_damaged_qty?: number;
+      admin_override_reason?: string;
+      admin_note?: string;
+      weighbridge_weight_kg?: number;
+      attachment_ids?: string[];
+    }
+  ) => apiFetch<{ grn: any }>(`/api/allocations/${id}/approve`, { method: 'POST', body: JSON.stringify(payload) }, token),
+
+  quarantineOut: (
+    token: string,
+    sku: string,
+    godownId: string | undefined,
+    payload: { quantity: number; reason: string; reference_doc: string; attachment_ids?: string[]; note?: string }
+  ) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<{ ok: boolean }>(`/api/inventory/${encodeURIComponent(sku)}/quarantine-out${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+
+  getScopedStockMovements: (token: string, params?: { sku?: string; truckLoadId?: string; grnRefId?: string; refType?: string }) => {
+    const p = new URLSearchParams();
+    if (params?.sku) p.set('sku', params.sku);
+    if (params?.truckLoadId) p.set('truck_load_id', params.truckLoadId);
+    if (params?.grnRefId) p.set('grn_ref_id', params.grnRefId);
+    if (params?.refType) p.set('ref_type', params.refType);
+    const qs = p.toString();
+    return apiFetch<{ movements: any[] }>(`/api/stock-movements${qs ? `?${qs}` : ''}`, {}, token);
+  },
+
+  // Hub Customers v2
+  getHubZones: (token: string) => apiFetch<{ zones: any[] }>('/api/hub/zones', {}, token),
+  getHubCustomers: (
+    token: string,
+    params?: { page?: number; limit?: number; search?: string; status?: string; zoneRouteId?: string; sort?: string; order?: string }
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.page) p.set('page', String(params.page));
+    if (params?.limit) p.set('limit', String(params.limit));
+    if (params?.search) p.set('search', params.search);
+    if (params?.status && params.status !== 'all') p.set('status', params.status);
+    if (params?.zoneRouteId) p.set('zone_route_id', params.zoneRouteId);
+    if (params?.sort) p.set('sort', params.sort);
+    if (params?.order) p.set('order', params.order);
+    const qs = p.toString();
+    return apiFetch<{ items: any[]; pagination: any; kpis: any }>(`/api/customers${qs ? `?${qs}` : ''}`, {}, token);
+  },
+  checkCustomerPhone: (token: string, phone: string) =>
+    apiFetch<{ exists: boolean; same_hub?: boolean; customer_id?: string; customer_code?: string; shop_name?: string; message?: string }>(
+      `/api/customers/check-phone?phone=${encodeURIComponent(phone)}`,
+      {},
+      token
+    ),
+  createHubCustomer: (token: string, payload: any) =>
+    apiFetch<{ customer: any; geofence_warning?: boolean; temporary_password?: string }>(
+      '/api/customers',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  getHubCustomerDetail: (token: string, id: string) =>
+    apiFetch<{ customer: any; order_summary: any; due_breakdown: any }>(`/api/customers/${id}`, {}, token),
+  updateHubCustomer: (token: string, id: string, payload: any) =>
+    apiFetch<{ customer: any; order_summary: any; due_breakdown: any }>(
+      `/api/customers/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+  resetHubCustomerPassword: (token: string, id: string) =>
+    apiFetch<{ temporary_password: string }>(`/api/customers/${id}/reset-password`, { method: 'POST' }, token),
+  getHubCustomerOrders: (
+    token: string,
+    id: string,
+    params?: { page?: number; limit?: number; status?: string; dateFrom?: string; dateTo?: string; search?: string }
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.page) p.set('page', String(params.page));
+    if (params?.limit) p.set('limit', String(params.limit));
+    if (params?.status && params.status !== 'all') p.set('status', params.status);
+    if (params?.dateFrom) p.set('date_from', params.dateFrom);
+    if (params?.dateTo) p.set('date_to', params.dateTo);
+    if (params?.search) p.set('search', params.search);
+    const qs = p.toString();
+    return apiFetch<{ summary: any; items: any[]; pagination: any }>(`/api/customers/${id}/orders${qs ? `?${qs}` : ''}`, {}, token);
+  },
+  getHubCustomerDues: (token: string, id: string, page = 1, limit = 20) =>
+    apiFetch<{ items: any[]; pagination: any; due_breakdown: any }>(
+      `/api/customers/${id}/dues?page=${page}&limit=${limit}`,
+      {},
+      token
+    ),
+  setHubCustomerStatus: (token: string, id: string, isActive: boolean) =>
+    apiFetch<{ ok: boolean }>(`/api/customers/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active: isActive }) }, token),
+  archiveHubCustomer: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/customers/${id}`, { method: 'DELETE' }, token),
+  restoreHubCustomer: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/customers/${id}/restore`, { method: 'POST' }, token),
+  downloadCustomersExport: async (
+    token: string,
+    format: 'xlsx' | 'csv',
+    params?: { search?: string; status?: string; zoneRouteId?: string }
+  ) => {
+    const p = new URLSearchParams({ format });
+    if (params?.search) p.set('search', params.search);
+    if (params?.status && params.status !== 'all') p.set('status', params.status);
+    if (params?.zoneRouteId) p.set('zone_route_id', params.zoneRouteId);
+    const res = await fetch(`${API_URL}/api/customers/export?${p.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error('Export failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hub-customers.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 };
 
 export function rupeesInputToPaise(raw: string): number {

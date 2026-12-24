@@ -114,13 +114,13 @@ export function enforceLocationScope(
     return null;
   }
 
-  if (req.user.role === 'LOCATION_ADMIN') {
+  if (req.user.role === 'LOCATION_ADMIN' || req.user.role === 'GODOWN_STAFF') {
     if (!req.user.locationId) {
-      res.status(403).json({ error: 'Admin is not assigned to any location' });
+      res.status(403).json({ error: 'User is not assigned to any godown' });
       return null;
     }
     if (requestedLocationId && requestedLocationId !== req.user.locationId) {
-      res.status(403).json({ error: 'Access denied: cannot access another location' });
+      res.status(403).json({ error: 'Access denied: cannot access another godown' });
       return null;
     }
     return req.user.locationId;

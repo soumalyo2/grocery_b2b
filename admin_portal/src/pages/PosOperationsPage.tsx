@@ -9,10 +9,12 @@ export function DueCollectionsPage({
   token,
   refreshSignal,
   onDataChanged,
+  initialCustomerId,
 }: {
   token: string;
   refreshSignal?: number;
   onDataChanged?: () => void;
+  initialCustomerId?: string;
 }) {
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,6 +23,12 @@ export function DueCollectionsPage({
   const [error, setError] = useState<string | null>(null);
 
   const [drawerCustomer, setDrawerCustomer] = useState<any | null>(null);
+
+  useEffect(() => {
+    if (!initialCustomerId || customers.length === 0) return;
+    const hit = customers.find((c) => c.id === initialCustomerId);
+    if (hit) setDrawerCustomer(hit);
+  }, [initialCustomerId, customers]);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [mode, setMode] = useState<'CASH' | 'UPI' | 'BANK_TRANSFER'>('CASH');
   const [amountText, setAmountText] = useState('');
@@ -875,10 +883,12 @@ export function AdminAssistedOrderPage({
   token,
   locationId,
   onDataChanged,
+  initialCustomerId,
 }: {
   token: string;
   locationId?: string | null;
   onDataChanged?: () => void;
+  initialCustomerId?: string;
 }) {
   const [context, setContext] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -887,7 +897,14 @@ export function AdminAssistedOrderPage({
 
   const [customerMode, setCustomerMode] = useState<'EXISTING' | 'WALK_IN'>('EXISTING');
   const [customerSearch, setCustomerSearch] = useState('');
-  const [customerId, setCustomerId] = useState('');
+  const [customerId, setCustomerId] = useState(initialCustomerId || '');
+
+  useEffect(() => {
+    if (initialCustomerId) {
+      setCustomerMode('EXISTING');
+      setCustomerId(initialCustomerId);
+    }
+  }, [initialCustomerId]);
   const [walkInName, setWalkInName] = useState('');
   const [walkInPhone, setWalkInPhone] = useState('');
   const [walkInAddress, setWalkInAddress] = useState('');
