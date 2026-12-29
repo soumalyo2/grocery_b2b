@@ -18,8 +18,8 @@ import {
 } from 'lucide-react';
 import { staffPosApi } from '../services/api';
 import { ModalCard } from '../components/ModalCard';
+import { EwayPrintPreviewModal } from '../components/EwayPrintPreviewModal';
 import { fmtDateTwoLine, fmtInrPaise, formatUnitQty, ORDER_TYPE_LABELS } from '../utils/formatters';
-import { printPosInvoice } from '../utils/printBill';
 
 type DatePreset = 'today' | 'yesterday' | '7d' | 'month' | 'all';
 
@@ -61,6 +61,7 @@ export function InvoicesPage({
   const [pageSize, setPageSize] = useState(15);
 
   const [selected, setSelected] = useState<any | null>(null);
+  const [previewInvoice, setPreviewInvoice] = useState<any | null>(null);
   const [rowMenu, setRowMenu] = useState<{ item: any; top: number; left: number } | null>(null);
   const [returnModal, setReturnModal] = useState<any | null>(null);
   const [returnItemId, setReturnItemId] = useState('');
@@ -652,8 +653,8 @@ export function InvoicesPage({
               padding: 6,
             }}
           >
-            <button type="button" className="btn-menu-item" onClick={async () => { const id = rowMenu.item.id; setRowMenu(null); const res = await staffPosApi.getInvoice(token, id); printPosInvoice(res.invoice); }}>
-              <Printer size={14} /> Print Receipt
+            <button type="button" className="btn-menu-item" onClick={async () => { const id = rowMenu.item.id; setRowMenu(null); const res = await staffPosApi.getInvoice(token, id); setPreviewInvoice(res.invoice); }}>
+              <Printer size={14} /> Print A4 Bill
             </button>
             {(rowMenu.item.due_amount_paise ?? 0) > 0 && onCollectDueForCustomer && (
               <button type="button" className="btn-menu-item" onClick={() => { const cid = rowMenu.item.customer_id; setRowMenu(null); onCollectDueForCustomer(cid); }}>
@@ -688,8 +689,8 @@ export function InvoicesPage({
                   <Banknote size={14} /> Collect Due
                 </button>
               )}
-              <button type="button" className="btn btn-primary" onClick={() => printPosInvoice(selected)}>
-                <Printer size={14} /> Print Receipt
+              <button type="button" className="btn btn-primary" onClick={() => setPreviewInvoice(selected)}>
+                <Printer size={14} /> Print A4 Bill
               </button>
               <button type="button" className="btn btn-outline" onClick={() => setSelected(null)}>Close</button>
             </>
@@ -797,6 +798,18 @@ export function InvoicesPage({
           </div>
         </ModalCard>
       )}
+
+      <EwayPrintPreviewModal
+        open={Boolean(previewInvoice)}
+        token={token}
+        invoice={previewInvoice}
+        onClose={() => setPreviewInvoice(null)}
+        onInvoiceUpdated={(upd) => {
+          setPreviewInvoice(upd);
+          if (selected?.id === upd.id) setSelected(upd);
+          void load();
+        }}
+      />
     </div>
   );
 }

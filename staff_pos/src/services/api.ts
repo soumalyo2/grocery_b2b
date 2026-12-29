@@ -197,6 +197,30 @@ export const staffPosApi = {
       { method: 'POST', body: JSON.stringify(payload) },
       token
     ),
+  updateInvoiceDispatch: (
+    token: string,
+    invoiceId: string,
+    payload: {
+      ewayBillNo?: string | null;
+      transportMode?: string | null;
+      supplyType?: string | null;
+      transactionType?: string | null;
+      approxDistanceKm?: number | null;
+      ewayGeneratedAt?: string | null;
+      ewayValidUpto?: string | null;
+      transporterId?: string | null;
+      transporterName?: string | null;
+      transportDocNo?: string | null;
+      transportDocDate?: string | null;
+      vehicleNo?: string | null;
+      cewbNo?: string | null;
+    }
+  ) =>
+    request<{ invoice: any }>(
+      `/api/v1/invoices/${invoiceId}/dispatch`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
   listInvoices: (token: string) =>
     request<{ invoices: InvoiceRecord[] }>('/api/v1/invoices', {}, token),
   getInvoice: (token: string, id: string) =>

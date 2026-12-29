@@ -261,6 +261,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       qty: number;
       qtyInBaseUnit: number;
       unitPricePaise: number;
+      hsnCode: string | null;
       gstRatePercent: number;
       taxAmountPaise: number;
       lineTotalPaise: number;
@@ -285,6 +286,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
             is_loose: number;
             conversion_factor: number;
             selling_price_paise: number;
+            hsn_code: string | null;
             gst_rate_percent: number;
           }
         | undefined;
@@ -373,6 +375,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         qty: item.qty,
         qtyInBaseUnit,
         unitPricePaise,
+        hsnCode: rateRow?.hsn_code ?? null,
         gstRatePercent,
         taxAmountPaise: itemTaxPaise,
         lineTotalPaise,
@@ -459,9 +462,9 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
     const insertItemStmt = db.prepare(`
       INSERT INTO invoice_items (
         id, invoice_id, product_id, item_rate_id, product_name, sku, unit_type,
-        is_loose, qty, qty_in_base_unit, unit_price_paise, gst_rate_percent,
+        is_loose, qty, qty_in_base_unit, unit_price_paise, hsn_code, gst_rate_percent,
         tax_amount_paise, line_total_paise
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const it of preparedItems) {
@@ -477,6 +480,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         it.qty,
         it.qtyInBaseUnit,
         it.unitPricePaise,
+        it.hsnCode,
         it.gstRatePercent,
         it.taxAmountPaise,
         it.lineTotalPaise
@@ -831,14 +835,20 @@ export function listInvoices(
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   return db
     .prepare(`
-      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone,
+      SELECT i.*, b.name AS branch_name, l.name AS godown_name,
+             l.legal_name AS godown_legal_name, l.gstin AS godown_gstin,
+             COALESCE(l.state, 'West Bengal') AS godown_state, l.city AS godown_city,
+             l.address AS godown_address, l.phone AS godown_phone, l.mobile AS godown_mobile, l.pincode AS godown_pincode,
+             COALESCE(c.shop_name, u.name, 'WALK-IN CASH CUSTOMER') AS customer_name,
+             u.phone AS customer_phone, c.gstin AS customer_gstin, c.address AS customer_address, c.pincode AS customer_pincode,
              (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'CASH') AS cash_at_billing_paise,
              (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'UPI') AS upi_at_billing_paise,
              (SELECT COUNT(*) FROM invoice_returns ir WHERE ir.invoice_id = i.id) AS returns_count
       FROM invoices i
       JOIN branches b ON b.id = i.branch_id
       JOIN locations l ON l.id = i.godown_id
-      JOIN users u ON u.id = i.customer_id
+      LEFT JOIN users u ON u.id = i.customer_id
+      LEFT JOIN customers c ON c.user_id = i.customer_id
       ${where}
       ORDER BY i.created_at DESC
     `)
@@ -849,14 +859,20 @@ export function getInvoiceById(invoiceId: string, actor: AuthenticatedUser) {
   const db = getDb();
   const invoice = db
     .prepare(`
-      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone,
+      SELECT i.*, b.name AS branch_name, l.name AS godown_name,
+             l.legal_name AS godown_legal_name, l.gstin AS godown_gstin,
+             COALESCE(l.state, 'West Bengal') AS godown_state, l.city AS godown_city,
+             l.address AS godown_address, l.phone AS godown_phone, l.mobile AS godown_mobile, l.pincode AS godown_pincode,
+             COALESCE(c.shop_name, u.name, 'WALK-IN CASH CUSTOMER') AS customer_name,
+             u.phone AS customer_phone, c.gstin AS customer_gstin, c.address AS customer_address, c.pincode AS customer_pincode,
              (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'CASH') AS cash_at_billing_paise,
              (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'UPI') AS upi_at_billing_paise,
              (SELECT COUNT(*) FROM invoice_returns ir WHERE ir.invoice_id = i.id) AS returns_count
       FROM invoices i
       JOIN branches b ON b.id = i.branch_id
       JOIN locations l ON l.id = i.godown_id
-      JOIN users u ON u.id = i.customer_id
+      LEFT JOIN users u ON u.id = i.customer_id
+      LEFT JOIN customers c ON c.user_id = i.customer_id
       WHERE i.id = ?
     `)
     .get(invoiceId) as any;
@@ -864,7 +880,14 @@ export function getInvoiceById(invoiceId: string, actor: AuthenticatedUser) {
   if (!invoice) throw new AppError(404, 'Invoice not found');
   assertActorInvoiceAccess(actor, invoice);
 
-  const items = db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ?').all(invoiceId);
+  const items = db
+    .prepare(`
+      SELECT ii.*, COALESCE(ii.hsn_code, ir.hsn_code) AS hsn_code
+      FROM invoice_items ii
+      LEFT JOIN item_rates ir ON ir.id = ii.item_rate_id
+      WHERE ii.invoice_id = ?
+    `)
+    .all(invoiceId);
   const payments = db
     .prepare('SELECT * FROM invoice_payments WHERE invoice_id = ? ORDER BY created_at ASC')
     .all(invoiceId);
@@ -873,6 +896,77 @@ export function getInvoiceById(invoiceId: string, actor: AuthenticatedUser) {
     .all(invoiceId);
 
   return { ...invoice, items, payments, returns };
+}
+
+export function updateInvoiceDispatch(
+  invoiceId: string,
+  input: {
+    ewayBillNo?: string | null;
+    transportMode?: string | null;
+    supplyType?: string | null;
+    transactionType?: string | null;
+    approxDistanceKm?: number | null;
+    ewayGeneratedAt?: string | null;
+    ewayValidUpto?: string | null;
+    transporterId?: string | null;
+    transporterName?: string | null;
+    transportDocNo?: string | null;
+    transportDocDate?: string | null;
+    vehicleNo?: string | null;
+    cewbNo?: string | null;
+  },
+  actor: AuthenticatedUser
+) {
+  const db = getDb();
+  const existing = db.prepare('SELECT id, invoice_number, branch_id, godown_id, customer_id FROM invoices WHERE id = ?').get(invoiceId) as any;
+  if (!existing) throw new AppError(404, 'Invoice not found');
+  assertActorInvoiceAccess(actor, existing);
+
+  db.prepare(`
+    UPDATE invoices
+    SET eway_bill_no = COALESCE(?, eway_bill_no),
+        transport_mode = COALESCE(?, transport_mode),
+        supply_type = COALESCE(?, supply_type),
+        transaction_type = COALESCE(?, transaction_type),
+        approx_distance_km = ?,
+        eway_generated_at = COALESCE(?, eway_generated_at),
+        eway_valid_upto = COALESCE(?, eway_valid_upto),
+        transporter_id = COALESCE(?, transporter_id),
+        transporter_name = COALESCE(?, transporter_name),
+        transport_doc_no = COALESCE(?, transport_doc_no),
+        transport_doc_date = COALESCE(?, transport_doc_date),
+        vehicle_no = COALESCE(?, vehicle_no),
+        cewb_no = COALESCE(?, cewb_no),
+        updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    input.ewayBillNo !== undefined ? input.ewayBillNo : null,
+    input.transportMode !== undefined ? input.transportMode : null,
+    input.supplyType !== undefined ? input.supplyType : null,
+    input.transactionType !== undefined ? input.transactionType : null,
+    input.approxDistanceKm !== undefined ? input.approxDistanceKm : null,
+    input.ewayGeneratedAt !== undefined ? input.ewayGeneratedAt : null,
+    input.ewayValidUpto !== undefined ? input.ewayValidUpto : null,
+    input.transporterId !== undefined ? input.transporterId : null,
+    input.transporterName !== undefined ? input.transporterName : null,
+    input.transportDocNo !== undefined ? input.transportDocNo : null,
+    input.transportDocDate !== undefined ? input.transportDocDate : null,
+    input.vehicleNo !== undefined ? input.vehicleNo : null,
+    input.cewbNo !== undefined ? input.cewbNo : null,
+    invoiceId
+  );
+
+  recordAudit({
+    actorId: actor.id,
+    actorRole: actor.role,
+    locationId: existing.godown_id,
+    action: 'INVOICE_DISPATCH_UPDATED',
+    entityType: 'INVOICE',
+    entityId: invoiceId,
+    details: { invoiceNumber: existing.invoice_number, ...input },
+  });
+
+  return getInvoiceById(invoiceId, actor);
 }
 
 export function getPosContext(actor: AuthenticatedUser) {

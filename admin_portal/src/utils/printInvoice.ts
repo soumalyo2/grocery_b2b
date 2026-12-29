@@ -1,3 +1,5 @@
+import { mapPosInvoiceToEway, openEwayPrintWindow } from '../../../shared/utils/ewayInvoiceHtml';
+
 function fmtRs(paise: number | undefined | null): string {
   const num = Number(paise ?? 0) / 100;
   return `₹${Math.abs(num).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -112,98 +114,9 @@ export function printAdminThermal80mm(invoice: any) {
   openPrintWindow(html);
 }
 
-export function printAdminA4Invoice(invoice: any) {
-  const items = invoice.items ?? [];
-  const rowsHtml = items
-    .map(
-      (it: any, idx: number) => `
-      <tr>
-        <td style="padding:8px;border-bottom:1px solid #E8E0D5;">${idx + 1}</td>
-        <td style="padding:8px;border-bottom:1px solid #E8E0D5;">
-          <div style="font-weight:700;">${it.product_name}</div>
-          <div style="font-size:11px;color:#666B75;font-family:monospace;">${it.sku || ''}</div>
-        </td>
-        <td style="padding:8px;border-bottom:1px solid #E8E0D5;text-align:right;font-variant-numeric:tabular-nums;">${it.qty} ${it.unit_type || ''}</td>
-        <td style="padding:8px;border-bottom:1px solid #E8E0D5;text-align:right;font-variant-numeric:tabular-nums;">${fmtRs(it.unit_price_paise)}</td>
-        <td style="padding:8px;border-bottom:1px solid #E8E0D5;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;">${fmtRs(it.line_total_paise)}</td>
-      </tr>`
-    )
-    .join('');
-
-  const deliveryPaise = Number(invoice.delivery_fee_paise ?? 0);
-  const prevDue = Number(invoice.previous_due_paise ?? 0);
-  const thisDue = Number(invoice.due_amount_paise ?? 0);
-  const totalDueAfter = prevDue + thisDue;
-
-  const html = `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8" />
-<title>${invoice.invoice_number} — A4 Invoice</title>
-<style>
-  @page { size: A4; margin: 14mm; }
-  body { font-family: 'Inter', system-ui, sans-serif; color: #2C2E35; margin: 0; font-size: 13px; }
-  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1A2E40; padding-bottom: 14px; margin-bottom: 18px; }
-  table { width: 100%; border-collapse: collapse; }
-  th { background: #F3EDE4; color: #1A2E40; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 9px 8px; text-align: left; border-bottom: 1px solid #DFD6C8; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .totals { width: 320px; margin-left: auto; margin-top: 18px; border: 1px solid #E8E0D5; border-radius: 10px; padding: 12px 14px; background: #FAF8F5; }
-  .totals-row { display: flex; justify-content: space-between; padding: 4px 0; }
-</style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      <div style="font-size:20px;font-weight:800;color:#1A2E40;">M. I. TRADERS</div>
-      <div style="font-size:12px;color:#666B75;margin-top:3px;">Fulfilling Hub: ${invoice.godown_name || '—'}</div>
-      <div style="font-size:12px;color:#666B75;">Fulfillment: ${invoice.fulfillment_type === 'PICKUP' ? 'Customer Pickup' : 'Delivery'}</div>
-    </div>
-    <div style="text-align:right;">
-      <div style="font-size:16px;font-weight:800;font-family:monospace;color:#1A2E40;">${invoice.invoice_number}</div>
-      <div style="font-size:12px;color:#666B75;margin-top:3px;">Date: ${fmtDateTimeIn(invoice.created_at)}</div>
-      <div style="font-size:12px;color:#5D7260;font-weight:700;margin-top:2px;">Finalized — Locked</div>
-    </div>
-  </div>
-
-  <div style="margin-bottom:16px;padding:12px 14px;border:1px solid #E8E0D5;border-radius:10px;">
-    <div style="font-size:11px;font-weight:700;color:#666B75;text-transform:uppercase;">Billed To</div>
-    <div style="font-size:15px;font-weight:800;margin-top:3px;">${invoice.customer_name || 'Walk-in Customer'}</div>
-    ${invoice.customer_phone ? `<div style="font-size:12px;color:#666B75;">Phone: ${invoice.customer_phone}</div>` : ''}
-    ${invoice.delivery_note ? `<div style="font-size:12px;color:#4B6B88;margin-top:4px;">Delivery Note: ${invoice.delivery_note}</div>` : ''}
-    ${invoice.notes ? `<div style="font-size:12px;color:#666B75;margin-top:2px;">Order Note: ${invoice.notes}</div>` : ''}
-  </div>
-
-  <table>
-    <thead>
-      <tr>
-        <th style="width:40px;">#</th>
-        <th>Product & SKU</th>
-        <th class="num">Qty</th>
-        <th class="num">Unit Rate</th>
-        <th class="num">Line Total</th>
-      </tr>
-    </thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-
-  <div class="totals">
-    <div class="totals-row"><span>Subtotal</span><strong style="font-variant-numeric:tabular-nums;">${fmtRs(invoice.subtotal_paise)}</strong></div>
-    <div class="totals-row">
-      <span>Delivery Charge</span>
-      <strong style="font-variant-numeric:tabular-nums;">${deliveryPaise > 0 ? fmtRs(deliveryPaise) : '₹0.00'}</strong>
-    </div>
-    <div class="totals-row" style="border-top:1px solid #DFD6C8;margin-top:6px;padding-top:8px;font-size:15px;font-weight:800;color:#1A2E40;">
-      <span>Grand Total</span>
-      <span style="font-variant-numeric:tabular-nums;">${fmtRs(invoice.total_amount_paise)}</span>
-    </div>
-    <div class="totals-row" style="color:#5D7260;"><span>Paid Now</span><strong style="font-variant-numeric:tabular-nums;">${fmtRs(invoice.paid_amount_paise)}</strong></div>
-    <div class="totals-row" style="color:${thisDue > 0 ? '#B44332' : '#666B75'};"><span>This Order Due</span><strong style="font-variant-numeric:tabular-nums;">${fmtRs(thisDue)}</strong></div>
-    <div class="totals-row" style="border-top:1px dashed #DFD6C8;margin-top:6px;padding-top:6px;font-weight:700;">
-      <span>Total Account Due</span>
-      <span style="font-variant-numeric:tabular-nums;">${fmtRs(totalDueAfter)}</span>
-    </div>
-  </div>
-</body>
-</html>`;
-  openPrintWindow(html);
+export function printAdminA4Invoice(
+  invoice: any,
+  options?: { showEwayHeader?: boolean; showPaymentSummary?: boolean; showSignatory?: boolean }
+) {
+  openEwayPrintWindow(mapPosInvoiceToEway(invoice), options);
 }

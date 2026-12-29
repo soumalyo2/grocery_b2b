@@ -30,6 +30,7 @@ import {
   resolveProductPhotoKey,
 } from '../components/ProductPhoto';
 import { ModalCard } from '../components/ModalCard';
+import { EwayPrintPreviewModal } from '../components/EwayPrintPreviewModal';
 import { StaffAddCustomerModal } from '../components/StaffAddCustomerModal';
 import { ACCOUNT_TYPE_LABELS } from '../utils/formatters';
 
@@ -110,6 +111,7 @@ export function PosBillingPage({
 
   const [submitting, setSubmitting] = useState(false);
   const [finalizedInvoice, setFinalizedInvoice] = useState<InvoiceRecord | null>(null);
+  const [showA4Preview, setShowA4Preview] = useState(false);
 
   // '/' shortcut focuses search bar
   useEffect(() => {
@@ -1256,14 +1258,24 @@ export function PosBillingPage({
               New Bill
             </button>
             {finalizedInvoice && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => printPosInvoice(finalizedInvoice)}
-              >
-                <Printer size={14} />
-                Print Bill / Receipt
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setShowA4Preview(true)}
+                >
+                  <Printer size={14} />
+                  A4 Preview &amp; e-Way
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => printPosInvoice(finalizedInvoice)}
+                >
+                  <Printer size={14} />
+                  Print A4 Bill
+                </button>
+              </>
             )}
           </div>
         }
@@ -1325,6 +1337,13 @@ export function PosBillingPage({
           }}
         />
       )}
+      <EwayPrintPreviewModal
+        open={showA4Preview && Boolean(finalizedInvoice)}
+        token={token}
+        invoice={finalizedInvoice}
+        onClose={() => setShowA4Preview(false)}
+        onInvoiceUpdated={(upd) => setFinalizedInvoice(upd)}
+      />
     </>
   );
 }
