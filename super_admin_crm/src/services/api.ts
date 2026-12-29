@@ -50,8 +50,13 @@ export const crmApi = {
   resetAdminPassword: (token: string, id: string, newPassword: string) =>
     apiFetch(`/api/super-admin/admins/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ newPassword }) }, token),
 
-  getCustomers: (token: string, search?: string) =>
-    apiFetch<{ customers: any[] }>(`/api/super-admin/customers${search ? `?search=${encodeURIComponent(search)}` : ''}`, {}, token),
+  getCustomers: (token: string, search?: string, locationId?: string) => {
+    const p = new URLSearchParams();
+    if (search) p.set('search', search);
+    if (locationId) p.set('locationId', locationId);
+    const qs = p.toString();
+    return apiFetch<{ customers: any[] }>(`/api/super-admin/customers${qs ? `?${qs}` : ''}`, {}, token);
+  },
   getCustomerBookings: (token: string, customerId: string) =>
     apiFetch<{ bookings: any[] }>(`/api/super-admin/customers/${customerId}/bookings`, {}, token),
   resetCustomerPassword: (token: string, customerId: string, payload: { newPassword: string; reason: string }) =>

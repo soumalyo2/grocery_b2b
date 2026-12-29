@@ -15,8 +15,10 @@ export function getDashboardMetrics(locationId?: string | null) {
         SUM(CASE WHEN status IN ('PREPARING','PACKED','VEHICLE_ASSIGNED','OUT_FOR_DELIVERY') THEN 1 ELSE 0 END) as activeDeliveries,
         SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END) as deliveredBookings,
         SUM(CASE WHEN status = 'REJECTED' THEN 1 ELSE 0 END) as rejectedBookings,
+        SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) as cancelledBookings,
         SUM(CASE WHEN status = 'CANCELLATION_REQUESTED' THEN 1 ELSE 0 END) as cancellationRequests,
-        COALESCE(SUM(CASE WHEN status NOT IN ('REJECTED','CANCELLED') THEN grand_total_paise ELSE 0 END), 0) as activeBookingValuePaise
+        COALESCE(SUM(CASE WHEN status NOT IN ('REJECTED','CANCELLED') THEN grand_total_paise ELSE 0 END), 0) as activeBookingValuePaise,
+        COALESCE(SUM(grand_total_paise), 0) as totalBookingValuePaise
       FROM bookings
       ${locWhere}
     `)
@@ -60,8 +62,10 @@ export function getDashboardMetrics(locationId?: string | null) {
             l.is_active as isActive,
             COUNT(b.id) as totalBookings,
             SUM(CASE WHEN b.status = 'PENDING' THEN 1 ELSE 0 END) as pendingBookings,
-            SUM(CASE WHEN b.status IN ('ACCEPTED','PREPARING','PACKED','VEHICLE_ASSIGNED','OUT_FOR_DELIVERY','DELIVERED') THEN 1 ELSE 0 END) as acceptedBookings,
+            SUM(CASE WHEN b.status IN ('ACCEPTED','PREPARING','PACKED','VEHICLE_ASSIGNED','OUT_FOR_DELIVERY') THEN 1 ELSE 0 END) as acceptedBookings,
+            SUM(CASE WHEN b.status = 'DELIVERED' THEN 1 ELSE 0 END) as deliveredBookings,
             SUM(CASE WHEN b.status = 'REJECTED' THEN 1 ELSE 0 END) as rejectedBookings,
+            SUM(CASE WHEN b.status IN ('CANCELLED','CANCELLATION_REQUESTED') THEN 1 ELSE 0 END) as cancelledBookings,
             COALESCE(SUM(CASE WHEN b.status NOT IN ('REJECTED','CANCELLED') THEN b.grand_total_paise ELSE 0 END), 0) as bookingValuePaise
           FROM locations l
           LEFT JOIN bookings b ON b.location_id = l.id
@@ -91,6 +95,16 @@ export function getDashboardMetrics(locationId?: string | null) {
     `)
     .all(...locParams) as any[];
 
+  const inTransitTrucks = (
+    db.prepare("SELECT COUNT(*) as cnt FROM truck_loads WHERE status IN ('IN_TRANSIT','PARTIALLY_RECEIVED')").get() as { cnt: number }
+  ).cnt;
+  const openDiscrepancies = (
+    db.prepare("SELECT COUNT(*) as cnt FROM truck_allocations WHERE status IN ('DISCREPANCY','RECOUNT_REQUESTED')").get() as { cnt: number }
+  ).cnt;
+  const totalPendingDuesPaise = (
+    db.prepare("SELECT COALESCE(SUM(current_due_paise), 0) as total FROM users WHERE role = 'CUSTOMER' AND is_active = 1").get() as { total: number }
+  ).total;
+
   return {
     totalCustomers,
     totalBookings: counts.totalBookings || 0,
@@ -99,8 +113,13 @@ export function getDashboardMetrics(locationId?: string | null) {
     activeDeliveries: counts.activeDeliveries || 0,
     deliveredBookings: counts.deliveredBookings || 0,
     rejectedBookings: counts.rejectedBookings || 0,
+    cancelledBookings: counts.cancelledBookings || 0,
     cancellationRequests: counts.cancellationRequests || 0,
     activeBookingValuePaise: Math.round(counts.activeBookingValuePaise || 0),
+    totalBookingValuePaise: Math.round(counts.totalBookingValuePaise || 0),
+    inTransitTrucks,
+    openDiscrepancies,
+    totalPendingDuesPaise: Math.round(totalPendingDuesPaise || 0),
     totalSkus: invStats.totalSkus || 0,
     lowStockCount: invStats.lowStockCount || 0,
     inventoryValuePaise: Math.round(invStats.inventoryValuePaise || 0),
@@ -111,7 +130,9 @@ export function getDashboardMetrics(locationId?: string | null) {
       isActive: lp.isActive === 1,
       pendingBookings: lp.pendingBookings || 0,
       acceptedBookings: lp.acceptedBookings || 0,
+      deliveredBookings: lp.deliveredBookings || 0,
       rejectedBookings: lp.rejectedBookings || 0,
+      cancelledBookings: lp.cancelledBookings || 0,
     })),
     productDemand,
   };

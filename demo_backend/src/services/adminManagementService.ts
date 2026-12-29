@@ -16,6 +16,7 @@ export function listLocations(activeOnly = false): LocationDto[] {
     name: r.name,
     code: r.code,
     address: r.address,
+    branchId: r.branch_id ?? null,
     isActive: r.is_active === 1,
     createdAt: r.created_at,
   }));
@@ -50,7 +51,7 @@ export function listAdmins(): UserDto[] {
   const db = getDb();
   const rows = db
     .prepare(`
-      SELECT u.*, l.name as location_name
+      SELECT u.*, l.name as location_name, l.code as location_code
       FROM users u
       LEFT JOIN locations l ON u.location_id = l.id
       WHERE u.role = 'LOCATION_ADMIN'
@@ -58,13 +59,16 @@ export function listAdmins(): UserDto[] {
     `)
     .all() as any[];
 
-  return rows.map((r) => ({
+  return rows.map((r, idx) => ({
     id: r.id,
     name: r.name,
     phone: r.phone,
     role: r.role,
     locationId: r.location_id,
     locationName: r.location_name,
+    adminCode: `ADM-${r.location_code || 'HUB'}-${String(idx + 1).padStart(3, '0')}`,
+    lastActiveAt: r.last_active_at ?? null,
+    mustChangePassword: r.must_change_password === 1,
     isActive: r.is_active === 1,
     createdAt: r.created_at,
   }));
@@ -125,6 +129,15 @@ export function updateLocationAdmin(
   const nextLocationId = updates.locationId ?? existing.location_id;
   const nextActive = updates.isActive !== undefined ? (updates.isActive ? 1 : 0) : existing.is_active;
 
+  if (nextActive === 0 && existing.is_active === 1 && existing.location_id) {
+    const otherActive = db
+      .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'LOCATION_ADMIN' AND location_id = ? AND is_active = 1 AND id != ?")
+      .get(existing.location_id, adminId) as { cnt: number };
+    if ((otherActive?.cnt ?? 0) === 0) {
+      throw new AppError(409, 'Cannot deactivate the only active Hub Admin for this godown');
+    }
+  }
+
   db.transaction(() => {
     db.prepare(`
       UPDATE users SET name = ?, location_id = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?
@@ -156,7 +169,7 @@ export function resetAdminPassword(adminId: string, newPassword: string, actorId
 
   const hash = bcrypt.hashSync(newPassword, 10);
   db.transaction(() => {
-    db.prepare(`UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`).run(hash, adminId);
+    db.prepare(`UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = datetime('now') WHERE id = ?`).run(hash, adminId);
     db.prepare('UPDATE sessions SET is_revoked = 1 WHERE user_id = ?').run(adminId);
     recordAudit({
       actorId,
@@ -172,59 +185,83 @@ export function resetAdminPassword(adminId: string, newPassword: string, actorId
 
 export function listCustomers(filters: { locationId?: string | null; search?: string | null }) {
   const db = getDb();
-  const conditions: string[] = ["u.role = 'CUSTOMER'", 'u.is_active = 1'];
+  const conditions: string[] = ["u.role = 'CUSTOMER'", 'u.is_active = 1', 'COALESCE(c.is_archived, 0) = 0'];
   const params: any[] = [];
 
   if (filters.locationId) {
     conditions.push(
-      '(u.location_id = ? OR EXISTS (SELECT 1 FROM bookings b2 WHERE b2.customer_id = u.id AND b2.location_id = ?) OR EXISTS (SELECT 1 FROM invoices i2 WHERE i2.customer_id = u.id AND i2.godown_id = ?))'
+      '(COALESCE(c.default_location_id, u.location_id) = ? OR EXISTS (SELECT 1 FROM bookings b2 WHERE b2.customer_id = u.id AND b2.location_id = ?) OR EXISTS (SELECT 1 FROM invoices i2 WHERE i2.customer_id = u.id AND i2.godown_id = ?))'
     );
     params.push(filters.locationId, filters.locationId, filters.locationId);
   }
 
   if (filters.search) {
-    conditions.push('(u.name LIKE ? OR u.phone LIKE ? OR COALESCE(c.shop_name, "") LIKE ?)');
+    conditions.push('(u.name LIKE ? OR u.phone LIKE ? OR COALESCE(c.shop_name, "") LIKE ? OR COALESCE(c.customer_code, "") LIKE ?)');
     const q = `%${filters.search.trim()}%`;
-    params.push(q, q, q);
+    params.push(q, q, q, q);
   }
-
-  const bookingLocFilter = filters.locationId ? 'AND b.location_id = ?' : '';
-  const joinParams = filters.locationId ? [filters.locationId, ...params] : params;
 
   const rows = db
     .prepare(`
       SELECT
         u.id, u.name, u.phone, u.is_active, u.created_at,
         u.customer_type, u.credit_limit_paise, u.current_due_paise,
-        c.shop_name, c.owner_name, c.gstin,
-        COUNT(b.id) as total_bookings,
-        COALESCE(SUM(b.grand_total_paise), 0) as total_spent_paise,
-        MAX(b.created_at) as last_booking_at
+        COALESCE(c.default_location_id, u.location_id) as default_location_id,
+        l.name as location_name, l.code as location_code,
+        c.customer_code, c.shop_name, c.owner_name, c.gstin, c.address,
+        COALESCE(c.account_type, 'REGULAR_B2B') as account_type,
+        (SELECT COUNT(*) FROM bookings b WHERE b.customer_id = u.id ${filters.locationId ? 'AND b.location_id = ?' : ''}) as bg_count,
+        (SELECT COALESCE(SUM(b.grand_total_paise), 0) FROM bookings b WHERE b.customer_id = u.id AND b.status NOT IN ('REJECTED', 'CANCELLED') ${filters.locationId ? 'AND b.location_id = ?' : ''}) as bg_spent_paise,
+        (SELECT MAX(b.created_at) FROM bookings b WHERE b.customer_id = u.id) as last_bg_at,
+        (SELECT COUNT(*) FROM invoices i WHERE i.customer_id = u.id ${filters.locationId ? 'AND i.godown_id = ?' : ''}) as inv_count,
+        (SELECT COALESCE(SUM(i.total_amount_paise), 0) FROM invoices i WHERE i.customer_id = u.id ${filters.locationId ? 'AND i.godown_id = ?' : ''}) as inv_spent_paise,
+        (SELECT MAX(i.created_at) FROM invoices i WHERE i.customer_id = u.id) as last_inv_at,
+        (SELECT COALESCE(SUM(cdl.amount_signed_paise), 0) FROM customer_due_ledger cdl WHERE cdl.customer_id = u.id) as ledger_due_paise
       FROM users u
       LEFT JOIN customers c ON c.user_id = u.id
-      LEFT JOIN bookings b ON b.customer_id = u.id ${bookingLocFilter}
+      LEFT JOIN locations l ON l.id = COALESCE(c.default_location_id, u.location_id)
       WHERE ${conditions.join(' AND ')}
-      GROUP BY u.id
       ORDER BY u.created_at DESC
     `)
-    .all(...joinParams) as any[];
+    .all(...(filters.locationId ? [filters.locationId, filters.locationId, filters.locationId, filters.locationId, ...params] : params)) as any[];
 
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    phone: r.phone,
-    shopName: r.shop_name,
-    ownerName: r.owner_name,
-    gstin: r.gstin,
-    customerType: r.customer_type || 'DAILY',
-    creditLimitPaise: r.credit_limit_paise ?? 0,
-    currentDuePaise: r.current_due_paise ?? 0,
-    isActive: r.is_active === 1,
-    createdAt: r.created_at,
-    totalBookings: r.total_bookings,
-    totalSpentPaise: r.total_spent_paise,
-    lastBookingAt: r.last_booking_at,
-  }));
+  return rows.map((r) => {
+    const cleanPhone = String(r.phone || '').replace(/\D/g, '');
+    const phoneInvalid = !/^[6-9]\d{9}$/.test(cleanPhone);
+    const gstinStr = String(r.gstin || '').trim().toUpperCase();
+    const gstinInvalid = Boolean(gstinStr) && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstinStr);
+    const totalOrders = (r.bg_count || 0) + (r.inv_count || 0);
+    const totalSpentPaise = (r.bg_spent_paise || 0) + (r.inv_spent_paise || 0);
+    const lastOrderAt = [r.last_bg_at, r.last_inv_at].filter(Boolean).sort().pop() || null;
+    const duePaise = Math.max(0, r.ledger_due_paise || r.current_due_paise || 0);
+
+    return {
+      id: r.id,
+      name: r.name,
+      phone: r.phone,
+      customerCode: r.customer_code ?? null,
+      shopName: r.shop_name || r.name,
+      ownerName: r.owner_name || r.name,
+      gstin: r.gstin,
+      address: r.address ?? null,
+      accountType: r.account_type || 'REGULAR_B2B',
+      customerType: r.customer_type || 'DAILY',
+      defaultLocationId: r.default_location_id ?? null,
+      locationName: r.location_name ?? null,
+      locationCode: r.location_code ?? null,
+      creditLimitPaise: r.credit_limit_paise ?? 0,
+      currentDuePaise: duePaise,
+      phoneInvalid,
+      gstinInvalid,
+      isActive: r.is_active === 1,
+      createdAt: r.created_at,
+      totalBookings: totalOrders,
+      bgCount: r.bg_count || 0,
+      invCount: r.inv_count || 0,
+      totalSpentPaise,
+      lastBookingAt: lastOrderAt,
+    };
+  });
 }
 
 export function resetCustomerPassword(

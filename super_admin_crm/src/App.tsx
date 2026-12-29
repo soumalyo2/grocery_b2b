@@ -19,7 +19,9 @@ import {
   Moon,
   Monitor,
 } from 'lucide-react';
-import { API_URL, crmApi, formatRupees } from './services/api';
+import { API_URL, crmApi } from './services/api';
+import { ModalCard } from './components/ModalCard';
+import { BOOKING_STATUS_META, fmtInrPaise, stripNameSuffix } from './utils/formatters';
 import { LoginPage } from './pages/LoginPage';
 import { GlobalDashboardPage } from './pages/GlobalDashboardPage';
 import { AdminsPage, LocationsPage } from './pages/LocationsAdminsPage';
@@ -324,18 +326,6 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <select
-            className="select"
-            value={locationFilter}
-            onChange={(e) => setLocationFilter(e.target.value)}
-            aria-label="Quick Godown Switcher"
-          >
-            <option value="">All Godowns</option>
-            <option value="loc_kolkata">Kolkata Central</option>
-            <option value="loc_howrah">Howrah Hub</option>
-            <option value="loc_n24p">North 24 Parganas</option>
-          </select>
-
           <button className="nav-btn" onClick={() => setShowLogoutConfirm(true)}>
             <span className="nav-btn-inner">
               <LogOut size={16} />
@@ -374,6 +364,20 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            {tab !== 'network_stock' && tab !== 'locations' && (
+              <select
+                className="select"
+                style={{ width: 'auto', minWidth: 168, padding: '5px 30px 5px 10px', fontSize: 12 }}
+                value={locationFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                aria-label="Global Godown Scope"
+              >
+                <option value="">All Godowns</option>
+                <option value="loc_kolkata">Kolkata Central</option>
+                <option value="loc_howrah">Howrah Hub</option>
+                <option value="loc_n24p">North 24 Parganas</option>
+              </select>
+            )}
             <div style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
               {(
                 [
@@ -422,149 +426,188 @@ export default function App() {
 
             <button
               type="button"
-              className="profile-chip"
+              className="user-pill"
               onClick={() => setTab('admins')}
             >
-              <span>{user.name}</span>
-              <span className="pill pill-accepted">SUPER ADMIN</span>
+              <span className="user-avatar">{stripNameSuffix(user.name).slice(0, 1).toUpperCase()}</span>
+              <span style={{ fontWeight: 700, fontSize: 12 }}>{stripNameSuffix(user.name)}</span>
+              <span className="pill badge-active">Super Admin</span>
             </button>
           </div>
         </header>
 
-        <main className="main-scroll">
-          <div className="content">
-            {tab === 'dashboard' && (
-              <GlobalDashboardPage
-                token={token}
-                refreshSignal={refreshSignal}
-                locationFilter={locationFilter}
-                onChangeLocationFilter={setLocationFilter}
-                onNavigate={(nextTab) => setTab(nextTab as Tab)}
-              />
-            )}
-            {tab === 'truck_loads' && (
-              <TruckLoadsPage token={token} refreshSignal={refreshSignal} />
-            )}
-            {tab === 'network_stock' && (
-              <NetworkStockPage token={token} refreshSignal={refreshSignal} />
-            )}
-            {tab === 'claims' && (
-              <DiscrepancyClaimsPage token={token} refreshSignal={refreshSignal} />
-            )}
-            {tab === 'bookings' && (
-              <GlobalBookingsPage token={token} refreshSignal={refreshSignal} />
-            )}
-            {tab === 'cancellations' && (
-              <GlobalBookingsPage
-                token={token}
-                refreshSignal={refreshSignal}
-                initialStatus="CANCELLATION_REQUESTED"
-                title="Cancellation Requests"
-              />
-            )}
-            {tab === 'stock_conflicts' && (
-              <GlobalInventoryPage token={token} refreshSignal={refreshSignal} />
-            )}
-            {tab === 'locations' && <LocationsPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'admins' && <AdminsPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'customers' && <GlobalCustomersPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'inventory' && <GlobalInventoryPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'catalog' && <GlobalCatalogPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'delivery' && <DeliveryRulesPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'complaints' && <ComplaintsOversightPage token={token} refreshSignal={refreshSignal} />}
-            {tab === 'audit' && <GlobalAuditLogsPage token={token} refreshSignal={refreshSignal} />}
-          </div>
-        </main>
+        <div className="content">
+          {tab === 'dashboard' && (
+            <GlobalDashboardPage
+              token={token}
+              refreshSignal={refreshSignal}
+              locationFilter={locationFilter}
+              onChangeLocationFilter={setLocationFilter}
+              onNavigate={(nextTab) => setTab(nextTab as Tab)}
+            />
+          )}
+          {tab === 'truck_loads' && (
+            <TruckLoadsPage token={token} refreshSignal={refreshSignal} />
+          )}
+          {tab === 'network_stock' && (
+            <NetworkStockPage token={token} refreshSignal={refreshSignal} />
+          )}
+          {tab === 'claims' && (
+            <DiscrepancyClaimsPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />
+          )}
+          {tab === 'bookings' && (
+            <GlobalBookingsPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />
+          )}
+          {tab === 'cancellations' && (
+            <GlobalBookingsPage
+              token={token}
+              refreshSignal={refreshSignal}
+              locationFilter={locationFilter}
+              cancellationsMode
+              onNavigate={(nextTab) => setTab(nextTab as Tab)}
+            />
+          )}
+          {tab === 'stock_conflicts' && (
+            <GlobalInventoryPage
+              token={token}
+              refreshSignal={refreshSignal}
+              locationFilter=""
+              alertsOnly
+            />
+          )}
+          {tab === 'locations' && <LocationsPage token={token} refreshSignal={refreshSignal} />}
+          {tab === 'admins' && <AdminsPage token={token} refreshSignal={refreshSignal} />}
+          {tab === 'customers' && <GlobalCustomersPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
+          {tab === 'inventory' && <GlobalInventoryPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
+          {tab === 'catalog' && <GlobalCatalogPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
+          {tab === 'delivery' && <DeliveryRulesPage token={token} refreshSignal={refreshSignal} />}
+          {tab === 'complaints' && <ComplaintsOversightPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
+          {tab === 'audit' && <GlobalAuditLogsPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
+        </div>
       </div>
 
-      {showNotifs && (
-        <div className="drawer-backdrop" onClick={() => setShowNotifs(false)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 800 }}>Live Activity & Alerts</h2>
-              <button className="btn btn-outline" onClick={() => setShowNotifs(false)}>Close</button>
-            </div>
-            {recentEvents.length === 0 ? (
-              <div className="empty-state">No recent events recorded.</div>
-            ) : (
-              <div style={{ display: 'grid', gap: 8 }}>
-                {recentEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="triage-row"
-                    onClick={() => {
-                      setShowNotifs(false);
-                      setTab(ev.entityType === 'BOOKING' ? 'bookings' : 'audit');
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.action}</div>
-                      <div style={{ fontSize: 11, color: 'var(--slate)' }}>
-                        {ev.actorName} · {ev.locationName || 'Global'}
-                      </div>
-                    </div>
-                    <span className="pill pill-pending">Jump →</span>
-                  </div>
-                ))}
-              </div>
-            )}
+      <ModalCard
+        open={showNotifs}
+        onClose={() => setShowNotifs(false)}
+        size="md"
+        title="Live Activity & Alerts"
+        subtitle="Recent network events across all godowns"
+        footerRight={
+          <button type="button" className="btn btn-outline" onClick={() => setShowNotifs(false)}>
+            Close
+          </button>
+        }
+      >
+        {recentEvents.length === 0 ? (
+          <div style={{ padding: 24, textAlign: 'center', color: 'var(--pos-muted)' }}>
+            No recent events recorded.
           </div>
-        </div>
-      )}
-
-      {showQuickSearch && (
-        <div className="modal-backdrop" onClick={() => setShowQuickSearch(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: 16, fontWeight: 800, marginBottom: 10 }}>Global Quick Search (Ctrl+K)</h3>
-            <input
-              className="input"
-              style={{ width: '100%', marginBottom: 12 }}
-              placeholder="Search booking #, shop name, or phone..."
-              value={quickQuery}
-              onChange={(e) => setQuickQuery(e.target.value)}
-              autoFocus
-            />
-            <div style={{ display: 'grid', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
-              {quickBookings.map((b) => (
-                <div
-                  key={b.id}
-                  className="triage-row"
-                  onClick={() => {
-                    setShowQuickSearch(false);
-                    setTab('bookings');
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13 }}>{b.bookingNumber}</div>
-                    <div style={{ fontSize: 11, color: 'var(--slate)' }}>
-                      {b.shopName || b.customerName} · {b.locationName}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div className="num-col">{formatRupees(b.grandTotalPaise)}</div>
-                    <span className="pill pill-pending">{b.status}</span>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {recentEvents.map((ev) => (
+              <button
+                key={ev.id}
+                type="button"
+                className="modal-section-card"
+                style={{
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+                onClick={() => {
+                  setShowNotifs(false);
+                  setTab(ev.entityType === 'BOOKING' ? 'bookings' : 'audit');
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.action}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--pos-muted)' }}>
+                    {stripNameSuffix(ev.actorName)} · {ev.locationName || 'Global'}
                   </div>
                 </div>
-              ))}
-            </div>
+                <span className="pill badge-packed">Jump →</span>
+              </button>
+            ))}
           </div>
-        </div>
-      )}
+        )}
+      </ModalCard>
 
-      {showLogoutConfirm && (
-        <div className="modal-backdrop" onClick={() => setShowLogoutConfirm(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: 17, fontWeight: 800, marginBottom: 6 }}>Confirm Logout</h3>
-            <p style={{ fontSize: 13, color: 'var(--slate)', marginBottom: 16 }}>
-              End your Super Admin CRM session? You will need to sign in again.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button className="btn btn-outline" onClick={() => setShowLogoutConfirm(false)}>Cancel</button>
-              <button className="btn btn-danger" onClick={handleLogout}>Logout</button>
-            </div>
-          </div>
+      <ModalCard
+        open={showQuickSearch}
+        onClose={() => setShowQuickSearch(false)}
+        size="md"
+        title="Global Quick Search"
+        codeBadge="Ctrl+K"
+        subtitle="Jump to any booking, shop, or phone number"
+      >
+        <input
+          className="input"
+          placeholder="Search booking #, shop name, or phone..."
+          value={quickQuery}
+          onChange={(e) => setQuickQuery(e.target.value)}
+          autoFocus
+        />
+        <div style={{ display: 'grid', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
+          {quickBookings.map((b) => {
+            const meta = BOOKING_STATUS_META[b.status] || { label: b.status, badgeClass: 'badge-muted' };
+            return (
+              <button
+                key={b.id}
+                type="button"
+                className="modal-section-card"
+                style={{
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+                onClick={() => {
+                  setShowQuickSearch(false);
+                  setTab('bookings');
+                }}
+              >
+                <div>
+                  <div className="mono-id" style={{ fontWeight: 700, fontSize: 13 }}>{b.bookingNumber}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--pos-muted)' }}>
+                    {b.shopName || b.customerName} · {b.locationName}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div className="tabular" style={{ fontWeight: 700 }}>{fmtInrPaise(b.grandTotalPaise)}</div>
+                  <span className={`pill ${meta.badgeClass}`}>{meta.label}</span>
+                </div>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </ModalCard>
+
+      <ModalCard
+        open={showLogoutConfirm}
+        onClose={() => setShowLogoutConfirm(false)}
+        size="sm"
+        title="Confirm Logout"
+        subtitle="End your Super Admin CRM session? You will need to sign in again."
+        footerRight={
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button type="button" className="btn btn-outline" onClick={() => setShowLogoutConfirm(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-danger" onClick={handleLogout}>
+              Logout
+            </button>
+          </div>
+        }
+      >
+        <div style={{ fontSize: 13, color: 'var(--pos-muted)' }}>
+          Any unsaved modal drafts will be discarded.
+        </div>
+      </ModalCard>
     </div>
   );
 }

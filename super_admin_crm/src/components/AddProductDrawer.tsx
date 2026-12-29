@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { crmApi, formatRupees } from '../services/api';
+import { crmApi } from '../services/api';
+import { ModalCard } from './ModalCard';
+import { fmtInrPaise, pluralizeUnit } from '../utils/formatters';
 
 const HUBS = [
   { id: 'loc_kolkata', name: 'Kolkata Central', code: 'KOL' },
@@ -11,9 +13,9 @@ const UNIT_OPTIONS = ['Bag', 'Box', 'Carton', 'Crate', 'Tin', 'Bottle', 'Packet'
 
 const fieldLabelStyle: React.CSSProperties = {
   display: 'block',
-  fontSize: 11,
+  fontSize: 11.5,
   fontWeight: 700,
-  color: 'var(--slate)',
+  color: 'var(--pos-muted)',
   marginBottom: 4,
 };
 
@@ -61,38 +63,39 @@ export function AddProductDrawer({
     lowStockThreshold: Math.max(0, Math.trunc(Number(hubStock[h.id]?.low || 15))),
   }));
 
-  const ratePaise = Math.max(0, Math.round(Number(rateRupees || 0) * 100));
   const factorNum = Math.max(0.1, Number(factorBase || 1));
+  const ratePaise = Math.max(0, Math.round(Number(rateRupees || 0) * 100));
   const perBasePaise = Math.round(ratePaise / factorNum);
   const totalOpeningUnits = activeAllocations.reduce((s, a) => s + a.initialStockQty, 0);
   const totalOpeningValuePaise = totalOpeningUnits * ratePaise;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (activeAllocations.length === 0) {
-      setError('Select at least one target godown.');
+    setError(null);
+    if (!name.trim() || !sku.trim()) {
+      setError('Product Name and SKU Code are required.');
       return;
     }
-    setError(null);
+    if (activeAllocations.length === 0) {
+      setError('Select at least one godown to allocate opening stock.');
+      return;
+    }
     setSubmitting(true);
     try {
-      const idempotencyKey = `sa_prod_${sku.trim().toUpperCase()}_${Date.now()}`;
-      const res = await crmApi.createProduct(token, {
-        sku: sku.trim().toUpperCase(),
+      await crmApi.createProduct(token, {
         name: name.trim(),
+        sku: sku.trim().toUpperCase(),
         categoryId: useNewCategory ? undefined : categoryId,
         newCategoryName: useNewCategory ? newCategoryName.trim() : undefined,
-        salesUnit: salesUnit.trim(),
+        imageKey,
         baseUnit,
+        salesUnit,
         conversionFactorMillis: Math.round(factorNum * 1000),
         ratePaise,
         minOrderQty: Math.max(1, Math.trunc(Number(minOrderQty || 1))),
-        imageKey,
-        idempotencyKey,
-        allocations: activeAllocations,
+        hubAllocations: activeAllocations,
       });
-      onCreated(`SKU ${res.sku} added and synced across ${res.items.length} hub(s).`);
-      onClose();
+      onCreated(`Created ${name.trim()} (${sku.trim().toUpperCase()}) across ${activeAllocations.length} hub(s)`);
     } catch (err: any) {
       setError(err.message || 'Failed to create product');
     } finally {
@@ -101,219 +104,214 @@ export function AddProductDrawer({
   };
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <div className="drawer" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <div>
-            <h2 style={{ fontSize: 18, fontWeight: 800 }}>+ Add Godown-Scoped Product</h2>
-            <p style={{ fontSize: 12, color: 'var(--slate)' }}>
-              Only selected godowns will receive inventory and expose this SKU to buyers.
-            </p>
-          </div>
-          <button type="button" className="btn btn-outline" onClick={onClose}>Close</button>
+    <ModalCard
+      open={true}
+      onClose={onClose}
+      size="lg"
+      title="Add Godown-Scoped Product"
+      subtitle="Only selected godowns will receive inventory and expose this SKU to buyers."
+      footerRight={
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-outline" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="add-product-modal-form"
+            className="btn btn-primary"
+            disabled={submitting || activeAllocations.length === 0}
+          >
+            {submitting ? 'Creating & Syncing...' : 'Create Product'}
+          </button>
         </div>
+      }
+    >
+      {error && <div className="field-error" style={{ fontSize: 12.5 }}>{error}</div>}
 
-        {error && (
-          <div style={{ background: 'var(--terracotta-soft)', color: 'var(--terracotta)', padding: 10, borderRadius: 10, fontSize: 12.5, fontWeight: 700, marginBottom: 12 }}>
-            {error}
+      <form id="add-product-modal-form" onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
+        <div className="modal-section-card" style={{ display: 'grid', gap: 10 }}>
+          <strong style={{ fontSize: 11.5, textTransform: 'uppercase', color: 'var(--pos-muted)' }}>
+            A. Product Identity
+          </strong>
+          <div>
+            <label style={fieldLabelStyle}>Product Name *</label>
+            <input
+              className="input"
+              placeholder="e.g. Toor Dal Premium Sortex"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
           </div>
-        )}
-
-        <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
-          <div className="card" style={{ display: 'grid', gap: 10 }}>
-            <strong style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--slate)' }}>
-              A. Product Identity
-            </strong>
-            <div>
-              <label style={fieldLabelStyle}>Product Name *</label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>SKU Code *</label>
               <input
-                className="input"
-                style={{ width: '100%' }}
-                placeholder="e.g. Toor Dal Premium Sortex"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
+                className="input mono-id"
+                placeholder="e.g. PUL-012"
+                value={sku}
+                onChange={(e) => setSku(e.target.value.toUpperCase())}
                 required
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
-                <label style={fieldLabelStyle}>SKU Code *</label>
-                <input
-                  className="input"
-                  style={{ width: '100%' }}
-                  placeholder="e.g. PUL-012"
-                  value={sku}
-                  onChange={(e) => setSku(e.target.value.toUpperCase())}
-                  required
-                />
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Product Image Preset</label>
-                <select className="select" style={{ width: '100%' }} value={imageKey} onChange={(e) => setImageKey(e.target.value)}>
-                  <option value="pulses">Pulses Photo</option>
-                  <option value="rice_miniket">Miniket Rice Photo</option>
-                  <option value="rice_basmati">Basmati Rice Photo</option>
-                  <option value="oil">Edible Oil Photo</option>
-                  <option value="staples">Staples Photo</option>
-                </select>
-              </div>
-            </div>
-            <div>
-              <label style={fieldLabelStyle}>Category *</label>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                {!useNewCategory ? (
-                  <select className="select" style={{ flex: 1 }} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="input"
-                    style={{ flex: 1 }}
-                    placeholder="New Category Name"
-                    value={newCategoryName}
-                    onChange={(e) => setNewCategoryName(e.target.value)}
-                    required
-                  />
-                )}
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => setUseNewCategory((v) => !v)}
-                >
-                  {useNewCategory ? 'Existing' : '+ New Cat'}
-                </button>
-              </div>
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>Product Image Preset</label>
+              <select className="select" value={imageKey} onChange={(e) => setImageKey(e.target.value)}>
+                <option value="pulses">Pulses Photo</option>
+                <option value="rice_miniket">Miniket Rice Photo</option>
+                <option value="rice_basmati">Basmati Rice Photo</option>
+                <option value="oil">Edible Oil Photo</option>
+                <option value="staples">Staples Photo</option>
+              </select>
             </div>
           </div>
-
-          <div className="card" style={{ display: 'grid', gap: 10 }}>
-            <strong style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--slate)' }}>
-              B. Wholesale Pricing & Pack Rules
-            </strong>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-              <div>
-                <label style={fieldLabelStyle}>Type of Unit *</label>
-                <select className="select" style={{ width: '100%' }} value={salesUnit} onChange={(e) => setSalesUnit(e.target.value)}>
-                  {UNIT_OPTIONS.map((u) => (
-                    <option key={u} value={u}>{u}</option>
+          <div>
+            <label style={fieldLabelStyle}>Category *</label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {!useNewCategory ? (
+                <select className="select" style={{ flex: 1, minWidth: 0 }} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Weight / Vol. Unit</label>
-                <select className="select" style={{ width: '100%' }} value={baseUnit} onChange={(e) => setBaseUnit(e.target.value as 'kg' | 'L')}>
-                  <option value="kg">kg</option>
-                  <option value="L">L</option>
-                </select>
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Size per Unit *</label>
-                <input className="input" style={{ width: '100%' }} type="number" step="0.1" placeholder="25" value={factorBase} onChange={(e) => setFactorBase(e.target.value)} required />
-              </div>
+              ) : (
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 0 }}
+                  placeholder="New Category Name"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  required
+                />
+              )}
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                onClick={() => setUseNewCategory((v) => !v)}
+              >
+                {useNewCategory ? 'Existing' : '+ New Cat'}
+              </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
-                <label style={fieldLabelStyle}>Wholesale Price (₹ / {salesUnit}) *</label>
-                <input className="input" style={{ width: '100%' }} type="number" step="0.01" placeholder="2950" value={rateRupees} onChange={(e) => setRateRupees(e.target.value)} required />
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Min. Order Qty (MOQ) *</label>
-                <input className="input" style={{ width: '100%' }} type="number" min="1" placeholder="1" value={minOrderQty} onChange={(e) => setMinOrderQty(e.target.value)} required />
-              </div>
+          </div>
+        </div>
+
+        <div className="modal-section-card" style={{ display: 'grid', gap: 10 }}>
+          <strong style={{ fontSize: 11.5, textTransform: 'uppercase', color: 'var(--pos-muted)' }}>
+            B. Wholesale Pricing & Pack Rules
+          </strong>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>Type of Unit *</label>
+              <select className="select" value={salesUnit} onChange={(e) => setSalesUnit(e.target.value)}>
+                {UNIT_OPTIONS.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
             </div>
-            <div className="pill pill-pending" style={{ textAlign: 'center' }}>
-              {factorNum} {baseUnit} {salesUnit} · {formatRupees(perBasePaise)}/{baseUnit} = {formatRupees(ratePaise)}/{salesUnit}
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>Weight / Vol. Unit</label>
+              <select className="select" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value as 'kg' | 'L')}>
+                <option value="kg">kg</option>
+                <option value="L">L</option>
+              </select>
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>Size per Unit *</label>
+              <input className="input tabular" type="number" step="0.1" placeholder="25" value={factorBase} onChange={(e) => setFactorBase(e.target.value)} required />
             </div>
           </div>
 
-          <div className="card" style={{ display: 'grid', gap: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--slate)' }}>
-                C. Target Godown Allocation
-              </strong>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  type="button"
-                  className="period-pill"
-                  onClick={() => setSelectedHubs({ loc_kolkata: true, loc_howrah: true, loc_n24p: true })}
-                >
-                  Select All
-                </button>
-                <button
-                  type="button"
-                  className="period-pill"
-                  onClick={() => setSelectedHubs({ loc_kolkata: false, loc_howrah: false, loc_n24p: false })}
-                >
-                  Clear
-                </button>
-              </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>Wholesale Price (₹ / {salesUnit}) *</label>
+              <input className="input tabular" type="number" step="0.01" placeholder="2950" value={rateRupees} onChange={(e) => setRateRupees(e.target.value)} required />
             </div>
+            <div style={{ minWidth: 0 }}>
+              <label style={fieldLabelStyle}>Min. Order Qty (MOQ) *</label>
+              <input className="input tabular" type="number" min="1" placeholder="1" value={minOrderQty} onChange={(e) => setMinOrderQty(e.target.value)} required />
+            </div>
+          </div>
 
-            {HUBS.map((h) => {
-              const checked = !!selectedHubs[h.id];
-              return (
-                <div key={h.id} style={{ padding: 10, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-base)' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) => setSelectedHubs((p) => ({ ...p, [h.id]: e.target.checked }))}
-                    />
-                    <span>{h.name} ({h.code})</span>
-                  </label>
-                  {checked && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
-                      <div>
-                        <label style={fieldLabelStyle}>Opening Stock ({salesUnit}s) *</label>
-                        <input
-                          className="input"
-                          style={{ width: '100%' }}
-                          type="number"
-                          min="0"
-                          placeholder="100"
-                          value={hubStock[h.id]?.stock || '0'}
-                          onChange={(e) =>
-                            setHubStock((p) => ({ ...p, [h.id]: { ...p[h.id], stock: e.target.value } }))
-                          }
-                        />
-                      </div>
-                      <div>
-                        <label style={fieldLabelStyle}>Low-Stock Alert Qty</label>
-                        <input
-                          className="input"
-                          style={{ width: '100%' }}
-                          type="number"
-                          min="0"
-                          placeholder="15"
-                          value={hubStock[h.id]?.low || '15'}
-                          onChange={(e) =>
-                            setHubStock((p) => ({ ...p, [h.id]: { ...p[h.id], low: e.target.value } }))
-                          }
-                        />
-                      </div>
+          <div className="pill badge-preparing tabular" style={{ justifyContent: 'center', padding: '6px 12px' }}>
+            {factorNum} {baseUnit} {salesUnit} · {fmtInrPaise(perBasePaise)}/{baseUnit} = {fmtInrPaise(ratePaise)}/{salesUnit}
+          </div>
+        </div>
+
+        <div className="modal-section-card" style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong style={{ fontSize: 11.5, textTransform: 'uppercase', color: 'var(--pos-muted)' }}>
+              C. Target Godown Allocation
+            </strong>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="period-pill"
+                onClick={() => setSelectedHubs({ loc_kolkata: true, loc_howrah: true, loc_n24p: true })}
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                className="period-pill"
+                onClick={() => setSelectedHubs({ loc_kolkata: false, loc_howrah: false, loc_n24p: false })}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          {HUBS.map((h) => {
+            const checked = !!selectedHubs[h.id];
+            return (
+              <div key={h.id} style={{ padding: 10, borderRadius: 10, border: '1px solid var(--pos-border)', background: 'var(--pos-surface)' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => setSelectedHubs((p) => ({ ...p, [h.id]: e.target.checked }))}
+                  />
+                  <span>{h.name} ({h.code})</span>
+                </label>
+                {checked && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <label style={fieldLabelStyle}>Opening Stock ({pluralizeUnit(salesUnit)}) *</label>
+                      <input
+                        className="input tabular"
+                        type="number"
+                        min="0"
+                        placeholder="100"
+                        value={hubStock[h.id]?.stock || '0'}
+                        onChange={(e) =>
+                          setHubStock((p) => ({ ...p, [h.id]: { ...p[h.id], stock: e.target.value } }))
+                        }
+                      />
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                    <div style={{ minWidth: 0 }}>
+                      <label style={fieldLabelStyle}>Low-Stock Alert Qty</label>
+                      <input
+                        className="input tabular"
+                        type="number"
+                        min="0"
+                        placeholder="15"
+                        value={hubStock[h.id]?.low || '15'}
+                        onChange={(e) =>
+                          setHubStock((p) => ({ ...p, [h.id]: { ...p[h.id], low: e.target.value } }))
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
-            <div className="pill pill-accepted" style={{ textAlign: 'center' }}>
-              Adding to {activeAllocations.length} of 3 hubs · Opening Stock Value: {formatRupees(totalOpeningValuePaise)} ({totalOpeningUnits} × {formatRupees(ratePaise)})
-            </div>
+          <div className="pill badge-active tabular" style={{ justifyContent: 'center', padding: '6px 12px' }}>
+            Adding to {activeAllocations.length} of {HUBS.length} hubs · Opening Stock Value: {fmtInrPaise(totalOpeningValuePaise)} ({totalOpeningUnits} × {fmtInrPaise(ratePaise)})
           </div>
-
-          <button
-            type="submit"
-            className="btn btn-primary"
-            style={{ justifyContent: 'center', padding: '12px' }}
-            disabled={submitting || activeAllocations.length === 0}
-          >
-            {submitting ? 'Creating & Syncing...' : 'Create & Sync Product'}
-          </button>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </ModalCard>
   );
 }

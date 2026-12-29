@@ -47,13 +47,21 @@ export function createComplaint(input: {
   if (booking.customer_id !== input.customerId) throw new AppError(403, 'Access denied');
 
   const id = uuidv4();
+  const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const seqKey = `CMP-${ymd}`;
   db.transaction(() => {
+    db.prepare(`INSERT INTO document_sequences (seq_key, current_val) VALUES (?, 0) ON CONFLICT(seq_key) DO NOTHING`).run(seqKey);
+    db.prepare(`UPDATE document_sequences SET current_val = current_val + 1, updated_at = datetime('now') WHERE seq_key = ?`).run(seqKey);
+    const seqRow = db.prepare('SELECT current_val FROM document_sequences WHERE seq_key = ?').get(seqKey) as { current_val: number };
+    const ticketNo = `CMP-${ymd}-${String(seqRow.current_val).padStart(4, '0')}`;
+
     db.prepare(`
       INSERT INTO complaints (
-        id, booking_id, customer_id, location_id, category, description, affected_quantity, attachment_note, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
+        id, ticket_no, booking_id, customer_id, location_id, category, description, affected_quantity, attachment_note, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
     `).run(
       id,
+      ticketNo,
       input.bookingId,
       input.customerId,
       booking.location_id,
@@ -146,6 +154,7 @@ export function listComplaints(filters: {
     const lastAdmin = [...msgs].reverse().find((m) => m.senderRole !== 'CUSTOMER');
     return {
       id: r.id,
+      ticketNo: r.ticket_no || `CMP-${String(r.id).slice(0, 8).toUpperCase()}`,
       bookingId: r.booking_id,
       bookingNumber: r.booking_number,
       customerId: r.customer_id,
@@ -292,6 +301,9 @@ export function updateComplaintStatus(input: {
   if (!existing) throw new AppError(404, 'Complaint not found');
   if (input.actorRole === 'LOCATION_ADMIN' && existing.location_id !== input.actorLocationId) {
     throw new AppError(403, 'Access denied: complaint belongs to another godown');
+  }
+  if (existing.status === 'RESOLVED' && input.status === 'RESOLVED') {
+    throw new AppError(400, 'Complaint is already resolved');
   }
 
   db.transaction(() => {
