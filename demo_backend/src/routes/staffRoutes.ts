@@ -10,10 +10,109 @@ import {
   updateStaff,
 } from '../services/staffService';
 import { AppError } from '../services/authService';
-import { listHubZones } from '../services/customerHubService';
+import { checkCustomerPhone, createHubCustomer, listHubZones } from '../services/customerHubService';
 
 export const staffRouter = Router();
 export const hubRouter = Router();
+
+function resolveStaffGodown(req: any, res: any): string | null {
+  if (req.user!.role === 'STAFF' || req.user!.role === 'GODOWN_STAFF') {
+    if (!req.user!.locationId) {
+      throw new AppError(403, 'Staff account is not assigned to any godown');
+    }
+    return req.user!.locationId;
+  }
+  const requested =
+    (typeof req.query.godown_id === 'string' && req.query.godown_id) ||
+    (typeof req.body?.godown_id === 'string' && req.body.godown_id) ||
+    undefined;
+  return enforceLocationScope(req, res, requested);
+}
+
+staffRouter.get(
+  '/delivery-zones',
+  authenticate,
+  requireRole('STAFF', 'GODOWN_STAFF', 'LOCATION_ADMIN', 'SUPER_ADMIN'),
+  (req, res, next) => {
+    try {
+      const godownId = resolveStaffGodown(req, res);
+      if (!godownId) return;
+      res.json({ zones: listHubZones(godownId) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+staffRouter.get(
+  '/customers/check-phone',
+  authenticate,
+  requireRole('STAFF', 'GODOWN_STAFF', 'LOCATION_ADMIN', 'SUPER_ADMIN'),
+  (req, res, next) => {
+    try {
+      const godownId = resolveStaffGodown(req, res);
+      if (!godownId) return;
+      const phone = typeof req.query.phone === 'string' ? req.query.phone : '';
+      res.json(checkCustomerPhone(phone, godownId));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+staffRouter.post(
+  '/customers',
+  authenticate,
+  requireRole('STAFF', 'GODOWN_STAFF', 'LOCATION_ADMIN', 'SUPER_ADMIN'),
+  (req, res, next) => {
+    try {
+      const godownId = resolveStaffGodown(req, res);
+      if (!godownId) return;
+      const parsed = z
+        .object({
+          shop_name: z.string().trim().min(1),
+          owner_name: z.string().trim().min(1),
+          account_type: z.enum(['WALKIN_CASH', 'REGULAR_B2B', 'CREDIT_B2B', 'HORECA']).default('REGULAR_B2B'),
+          phone: z.string().trim().min(1),
+          email: z.string().email().optional().or(z.literal('')),
+          gstin: z.string().optional(),
+          zone_route_id: z.string().optional(),
+          address: z.string().optional(),
+          landmark: z.string().optional(),
+          pincode: z.string().optional(),
+          credit_limit: z.number().nonnegative().default(0),
+          opening_due_amount: z.number().nonnegative().default(0),
+          opening_due_note: z.string().optional(),
+          portal_login_enabled: z.boolean().default(false),
+        })
+        .parse(req.body);
+
+      const out = createHubCustomer({
+        godownId,
+        shopName: parsed.shop_name,
+        ownerName: parsed.owner_name,
+        accountType: parsed.account_type,
+        phone: parsed.phone,
+        email: parsed.email || undefined,
+        gstin: parsed.gstin || undefined,
+        zoneRouteId: parsed.zone_route_id || undefined,
+        address: parsed.address || undefined,
+        landmark: parsed.landmark || undefined,
+        pincode: parsed.pincode || undefined,
+        creditLimit: parsed.credit_limit,
+        openingDueAmount: parsed.opening_due_amount,
+        openingDueNote: parsed.opening_due_note || undefined,
+        portalLoginEnabled: parsed.portal_login_enabled,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json(out);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 staffRouter.use(authenticate, requireRole('LOCATION_ADMIN', 'SUPER_ADMIN'));
 hubRouter.use(authenticate, requireRole('LOCATION_ADMIN', 'SUPER_ADMIN'));

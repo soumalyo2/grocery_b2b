@@ -352,6 +352,9 @@ export function createHubCustomer(input: {
   if (input.creditLimit < 0) {
     throw new AppError(400, 'Credit limit cannot be negative');
   }
+  if ((input.actorRole === 'STAFF' || input.actorRole === 'GODOWN_STAFF') && (input.creditLimit > 0 || input.openingDueAmount > 0)) {
+    throw new AppError(403, 'Staff cannot set credit limit or opening due balance');
+  }
   if (input.actorRole === 'LOCATION_ADMIN' && input.creditLimit > 500000) {
     throw new AppError(403, 'Hub Admin credit limit cap is ₹5,00,000. Higher limits require Super Admin.');
   }
@@ -374,8 +377,23 @@ export function createHubCustomer(input: {
       | undefined;
     if (!loc) throw new AppError(404, 'Godown not found');
 
-    const dup = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
-    if (dup) throw new AppError(409, 'A customer or user with this mobile number already exists');
+    const dup = db
+      .prepare('SELECT id, COALESCE(location_id, (SELECT default_location_id FROM customers WHERE user_id = users.id)) as cust_godown_id FROM users WHERE phone = ?')
+      .get(phone) as { id: string; cust_godown_id: string | null } | undefined;
+    if (dup) {
+      const sameHub = dup.cust_godown_id === loc.id;
+      throw new AppError(
+        409,
+        sameHub
+          ? 'A customer with this mobile number already exists in your hub'
+          : 'A customer with this mobile number already exists in another hub',
+        'PHONE_EXISTS',
+        {
+          existingCustomerId: sameHub ? dup.id : undefined,
+          sameHub,
+        }
+      );
+    }
 
     if (pincode) {
       const serv = db

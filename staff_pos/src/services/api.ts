@@ -43,7 +43,17 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
+      status?: number;
+      code?: string;
+      existingCustomerId?: string;
+      sameHub?: boolean;
+    };
+    err.status = res.status;
+    if (data.code) err.code = data.code;
+    if (data.existingCustomerId) err.existingCustomerId = data.existingCustomerId;
+    if (typeof data.sameHub === 'boolean') err.sameHub = data.sameHub;
+    throw err;
   }
   return data as T;
 }
@@ -268,4 +278,50 @@ export const staffPosApi = {
     if (!res.ok) throw new Error(data.error || 'Upload failed');
     return data as { attachment: { id: string; url: string } };
   },
+
+  // Staff Customer Onboarding (/api/staff)
+  getDeliveryZones: (token: string, godownId?: string) =>
+    request<{ zones: Array<{ id: string; zone_name: string; pincode: string; delivery_days?: string }> }>(
+      `/api/staff/delivery-zones${godownId ? `?godown_id=${encodeURIComponent(godownId)}` : ''}`,
+      {},
+      token
+    ),
+  checkCustomerPhone: (token: string, phone: string, godownId?: string) =>
+    request<{
+      exists: boolean;
+      same_hub?: boolean;
+      customer_id?: string;
+      customer_code?: string;
+      shop_name?: string;
+      message?: string;
+    }>(
+      `/api/staff/customers/check-phone?phone=${encodeURIComponent(phone)}${godownId ? `&godown_id=${encodeURIComponent(godownId)}` : ''}`,
+      {},
+      token
+    ),
+  createStaffCustomer: (
+    token: string,
+    payload: {
+      godown_id?: string;
+      shop_name: string;
+      owner_name: string;
+      account_type: 'WALKIN_CASH' | 'REGULAR_B2B' | 'CREDIT_B2B' | 'HORECA';
+      phone: string;
+      email?: string;
+      gstin?: string;
+      zone_route_id?: string;
+      address?: string;
+      landmark?: string;
+      pincode?: string;
+      credit_limit?: number;
+      opening_due_amount?: number;
+      opening_due_note?: string;
+      portal_login_enabled: boolean;
+    }
+  ) =>
+    request<{
+      customer: { customer_id: string; customer_code?: string; shop_name: string; phone: string; account_type?: string };
+      geofence_warning: boolean;
+      temporary_password?: string;
+    }>('/api/staff/customers', { method: 'POST', body: JSON.stringify(payload) }, token),
 };

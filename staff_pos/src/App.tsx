@@ -453,6 +453,7 @@ export function App() {
         {view === 'billing' && canBill && (
           <PosBillingPage
             token={token}
+            userRole={user.role}
             selectedGodownId={godown?.id || user.locationId || undefined}
             refreshSignal={refreshSignal}
             onBillFinalized={() => setRefreshSignal((s) => s + 1)}

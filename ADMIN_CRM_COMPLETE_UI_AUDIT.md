@@ -293,3 +293,154 @@ This document provides a complete, code-verified UI and functional audit of ever
 2. **Inconsistent Page Headers & Legacy Dialogs:** `GlobalDashboardPage`, `GlobalBookingsPage`, and `GlobalCustomersPage` use the 4-Zone `ZoneHeader` + `KpiCard` pattern, whereas `LocationsPage`, `AdminsPage`, `DeliveryRulesPage`, `ComplaintsOversightPage`, and `GlobalAuditLogsPage` still use plain `<h1>` headings. Additionally, `AdminsPage` and `ComplaintsOversightPage` still use `window.prompt` / `window.alert` for password resets and status notes, which should be replaced with styled modals/drawers matching `GlobalCustomersPage`.
 3. **Staff (`STAFF`) & Branch Assignment Gap in `AdminsPage`:** While the backend supports `STAFF` accounts and `branch_id` scoping for the Staff POS (`staff_pos/`), `AdminsPage` currently only creates `LOCATION_ADMIN` users scoped to `locationId` without a role selector (`LOCATION_ADMIN` vs `STAFF`) or branch selector.
 4. **Customer POS Ledger Visibility in `GlobalCustomersPage`:** `GlobalCustomersPage` displays online `bookings` and the `DAILY`/`MONTHLY` billing toggle inside the customer drawer, but does not yet show POS `invoices`, `currentDuePaise`, or installment history for that customer.
+
+
+
+
+# Feature Implementation Prompt: Split `WAREHOUSE` & `DISTRIBUTION` Sidebar + Hub-Scoped `staff_pos` Login & Super Admin `Staff Accounts`
+
+Implement two changes across our shared **Node.js/Express + TypeScript + SQLite** backend (`demo_backend`) and portals (`super_admin_crm`, `staff_pos`, keeping `admin_portal` untouched except shared types/auth safety).
+
+**Hard Guardrails:**
+- Do **not** run `DROP TABLE` or `TRUNCATE TABLE`. Use additive migrations only.
+- Do **not** store or return plaintext passwords (except a one-time generated temporary password in the `POST` create/reset response with `Cache-Control: no-store`).
+- Follow our existing `--pos-navy` (`#1A2E40`) palette, Light/Dark modes, sans-serif UI font (`font-variant-numeric: tabular-nums`, monospace only for short IDs like `STF-HWH-001`), Indian dates (`DD/MM/YYYY`), and centered `<ModalCard />` standard (zero slide-over drawers, zero `window.prompt`/`window.confirm`).
+- Use canonical role wording: `Super Admin`, `Hub Admin`, **`Godown Staff`**.
+
+---
+
+## 1. Sidebar Split & Icon Cleanup (`super_admin_crm/src/App.tsx`)
+
+Split the existing `WAREHOUSE & DISTRIBUTION` collapsible group into two separate collapsible groups, add `Staff Accounts` under `GOVERNANCE`, and deduplicate repeated icons:
+
+- **`OVERVIEW`**
+  - `Global Dashboard` (`Globe`)
+- **`ORDERS & FULFILMENT`**
+  - `All Bookings` (`ClipboardList`)
+  - `Stock Alerts` (`AlertTriangle`)
+  - `Cancellations` (`Ban` or `ClipboardX` — distinct from `All Bookings`)
+- **`WAREHOUSE`** *(new separate group)*
+  - `Godowns & Pincodes` (`MapPin`)
+  - `Inventory & Transfers` (`ArrowLeftRight`)
+  - `Network Stock` (`LayoutGrid` or `Boxes`)
+  - `Catalogue, Units & Rates` (`Tag`)
+- **`DISTRIBUTION`** *(new separate group)*
+  - `Truck Loads & Dispatch` (`Truck`)
+  - `Discrepancy & Claims` (`FileWarning` or `ShieldAlert` — distinct from `Stock Alerts`)
+  - `Delivery Rules` (`Route` or `SlidersHorizontal` — distinct from `Truck Loads`)
+- **`CUSTOMERS & SUPPORT`**
+  - `All Customers` (`Users`)
+  - `Complaints` (`MessageSquareWarning` — distinct from `Stock Alerts` & `Discrepancy`)
+- **`GOVERNANCE`**
+  - `Admin Accounts` (`UserCog`)
+  - **`Staff Accounts`** *(new route & nav item, `IdCard` or `UserCheck`)*
+  - `Global Audit Logs` (`ShieldCheck`)
+
+Ensure active-route highlighting, expand/collapse state, breadcrumb labels (`CRM / Warehouse / ...`, `CRM / Distribution / ...`, `CRM / Governance / Staff Accounts`), and keyboard/mobile collapse work cleanly for all new groups.
+
+---
+
+## 2. Backend: Hub-Scoped Staff Auth, Sessions & Attribution (`demo_backend`)
+
+Inspect the existing users/admins auth table, JWT/session middleware, and `staff_pos` routes first, then implement cleanly on the existing schema:
+
+### A. Additive Schema Updates
+Ensure the staff/user table supports `GODOWN_STAFF` (reusing the existing accounts table if already unified with admins, or linking cleanly if separate):
+- `staff_code` (unique, human-readable, generated atomically via `document_sequences`: **`STF-HWH-001`**, **`STF-KOL-001`**, **`STF-N24-001`** — never `MAX() + 1`).
+- `location_id` (**`NOT NULL` for `GODOWN_STAFF`** — FK to `godowns`; every staff member belongs strictly to one hub: `loc_howrah`, `loc_kolkata`, or `loc_n24p`).
+- `password_hash` (bcrypt/scrypt using existing project helper).
+- `must_change_password` (`INTEGER NOT NULL DEFAULT 1`).
+- `is_active` (`INTEGER NOT NULL DEFAULT 1`).
+- `session_version` (`INTEGER NOT NULL DEFAULT 1` — bump on password reset, hub reassignment, or deactivation to invalidate active tokens immediately).
+- `last_login_at` (ISO timestamp, nullable).
+- `email` (nullable, validated if present), `phone` (unique, 10-digit Indian `^[6-9]\d{9}$`).
+
+Also add nullable attribution columns (if missing) to walk-in bills / POS invoices and `customer_due_ledger` entries:
+- `created_by_user_id`, `created_by_name`, `created_by_code` (e.g., `STF-HWH-001`).
+
+### B. Auth & `staff_pos` Endpoints
+- `POST /api/auth/staff/login` (or extend existing `/api/auth/login` cleanly):
+  - Accepts **Phone or Staff Code** (`98xxxxxxxx` or `STF-HWH-001`) + **Password**.
+  - Checks `role === 'GODOWN_STAFF'`, `is_active === 1`, and valid password hash.
+  - Updates `last_login_at`, emits audit log event (`Staff Login`), and returns JWT/session containing `{ userId, role: 'GODOWN_STAFF', staffCode, name, locationId, locationCode, locationName, sessionVersion, mustChangePassword }`.
+  - Use uniform invalid-credential error messages (do not leak whether the phone/code exists) and basic rate limiting / lockout protection matching existing auth standards.
+- `POST /api/auth/staff/change-password`:
+  - Requires authenticated staff session; validates current password + new password (min 8 chars, not equal to old/temp password); updates hash, clears `must_change_password = 0`, bumps `session_version`, issues fresh token, logs audit entry.
+- `POST /api/auth/staff/logout` & `GET /api/auth/staff/me`:
+  - Returns live staff profile + hub details, verifies `is_active === 1` and matching `session_version` (returns `401` if revoked).
+- **Strict Hub Isolation on ALL `staff_pos` API Routes:**
+  - Require valid `GODOWN_STAFF` (or authorized `SUPER_ADMIN` / matching-hub `HUB_ADMIN` only if explicitly needed for counter backup) auth token.
+  - **Derive `location_id` strictly from the verified token** for `GODOWN_STAFF`—ignore any spoofed `locationId` in query params or request body, returning `403 Forbidden` if a staff user attempts to access another hub's bill, product, or customer.
+  - Block `GODOWN_STAFF` (`403 Forbidden`) from all `/api/super-admin/*` and `/api/admin/*` endpoints.
+  - Automatically stamp `created_by_user_id`, `created_by_name`, and `created_by_code` on every `INV-` bill and due-collection entry created in `staff_pos`.
+
+### C. Super Admin Staff Management Endpoints (`superAdminRoutes.ts`)
+Protect all with `SUPER_ADMIN` auth and write real `Old → New` diff entries into `Global Audit Logs` for every mutation:
+- `GET /api/super-admin/staff?locationId=&status=&q=`
+  - Returns staff accounts **with hub metadata** (`locationId`, `locationCode`, `locationName`), `activeCount`/`inactiveCount` per hub, `lastLoginAt`, `mustChangePassword`, and `posBillCount` (number of `INV-` bills created by that staff member, optional quick stat).
+- `POST /api/super-admin/staff`
+  - Validates `name`, 10-digit unique `phone`, optional `email`, mandatory `locationId`, and password mode (`generate` one-time temp password OR validated `manual` password, default `must_change_password = true`).
+  - Generates `STF-{HUB}-XXX` via `document_sequences`.
+  - Responds with `Cache-Control: no-store` and returns `temporaryPassword` **only in this response** (never stored plaintext, never returned by `GET`).
+- `PATCH /api/super-admin/staff/:id`
+  - Updates `name`, `phone`, `email`, or `locationId` (hub reassignment).
+  - Requires `auditReason` (≥ 5 chars) when reassigning `locationId`; bumps `session_version` on reassignment so old-hub POS sessions terminate immediately.
+- `POST /api/super-admin/staff/:id/reset-password`
+  - Generates a new one-time temp password (`Cache-Control: no-store`), sets `must_change_password = 1`, bumps `session_version`, revokes active sessions.
+- `POST /api/super-admin/staff/:id/status`
+  - Toggles `is_active` (`Deactivate` / `Reactivate`) with optional/required `auditReason`; bumps `session_version` on deactivation so open POS sessions get kicked cleanly.
+
+---
+
+## 3. `staff_pos` Login UI & Session Handling (`staff_pos/`)
+
+- Replace direct/unauthenticated entry into `staff_pos` with a clean, centered **POS Staff Login** screen matching our `--pos-navy` (`#1A2E40`) palette and `M. I. Traders` branding (Light/Dark aware):
+  - Fields: **`Phone or Staff Code`** + **`Password`** (with show/hide eye toggle).
+  - Inline error text below fields (zero native HTML5 bubbles), loading state on submit, subtle hint: *"Need access or a password reset? Contact your Hub Admin or Super Admin."*
+  - Zero hardcoded plaintext passwords or hub-override dropdowns on the login screen (hub resolves automatically from the account).
+- **Forced First-Login Password Change:** If `mustChangePassword === true`, block POS access and show a clean centered card/modal forcing a new password before entering the billing counter.
+- **POS Header / Session Chip:** Display logged-in staff identity cleanly: **`{Name}` · `{STF-HWH-001}` · `{Howrah Hub}`**, plus a **`Logout`** button (confirming only if the current POS cart has unsaved items, via `<ModalCard size="sm" />`).
+- **Session Expiry / Revocation Interceptor:** On any `401` response from `demo_backend`, clear local token/auth state, preserve no stale cross-hub cache, and redirect to Login with a clear notice (*"Your session ended or was updated by an administrator. Please sign in again."*).
+- Verify all existing `staff_pos` workflows (product search scoped strictly to the staff member's hub, walk-in `INV-` billing, due collection, receipt generation) attach the Bearer token and work seamlessly.
+
+---
+
+## 4. Super Admin `Staff Accounts` Page (`super_admin_crm/`)
+
+Create `StaffAccountsPage.tsx` under **`GOVERNANCE → Staff Accounts`**:
+
+- **Header:** inline icon + `<h1>Staff Accounts</h1>` + subtitle *"Manage counter POS & godown staff logins grouped under their respective hubs."* + right-aligned **`+ Create Staff`** button.
+- **Single Location Switcher:** Honor the top-bar `All Godowns` dropdown (do **not** add a second inner hub dropdown).
+- **KPI Strip (`kpi-grid-4`):**
+  1. `TOTAL STAFF` — count across selected scope
+  2. `ACTIVE LOGINS` — active accounts
+  3. `RESET PENDING` — accounts with `must_change_password = 1`
+  4. `INACTIVE` — deactivated accounts
+- **Filter Bar:** Search input (`name`, `STF-...`, `phone`, `email`) + rounded Status pills (`All | Active | Inactive`).
+- **Hub-Grouped Sections (Key Requirement):**
+  - When `All Godowns` is selected, render **one clean section card per hub** (`Howrah Hub`, `Kolkata Central`, `North 24 Parganas`), each header showing hub name, short code (`HWH`/`KOL`/`N24`), assigned Hub Admin (`Ritam Bose`, `Subhajit Sen`, `Anirban Roy`), and active/inactive count pill (e.g., `2 Active · 1 Inactive`), with an empty-state callout + `+ Add Staff to {Hub}` button when a hub has 0 staff yet.
+  - When a specific hub is selected in the top-bar switcher, show only that hub's section.
+- **Table Columns per Hub Card** (opaque sticky headers, tabular nums, clean Title Case badges):
+  `STAFF CODE` (`STF-HWH-001` mono) | `NAME` (clean name, no `(Howrah Staff)` suffix) | `PHONE` | `EMAIL` | `LAST LOGIN` (`DD/MM/YYYY` + `hh:mm AM/PM`, or `Never`) | `STATUS` (`Active`, `Reset Due`, `Inactive`) | `ACTIONS` (`Edit`, `Reset Password`, `Deactivate` / `Reactivate`)
+- **Centered `<ModalCard />` Workflows:**
+  - **`+ Create Staff` (`size="md"`):** Name, 10-digit Phone, optional Email, Assigned Hub (pre-selected from top-bar scope if filtered), temp password generation / manual option, `Require password change on first login` (checked by default). After creation, display the **one-time credentials card** (`Staff Code`, `Phone`, `Temporary Password`, `Copy Credentials` button, warning that it will not be shown again) before closing.
+  - **`Edit / Reassign Hub` (`size="md"`):** Edit name, phone, email, or move to a different hub (shows warning + requires `Audit Reason` ≥ 5 chars on hub change).
+  - **`Reset Password` (`size="sm"`):** Confirm reset + show one-time generated temporary password with `Copy` button.
+  - **`Deactivate / Reactivate` (`size="sm"`):** Confirm immediately revoking active POS sessions. If the user is the last active staff member for that hub, show an informational amber warning (do **not** hard-block deactivation).
+- **Cross-link on `Godowns & Pincodes`:** On each godown card, add a line `POS Staff: {N} active` linking straight to `Staff Accounts` scoped to that hub.
+- **Audit Logging:** Confirm every create, edit, hub reassignment, password reset, deactivate/reactivate, and staff POS login appears in `Global Audit Logs` with real `Old → New` diffs and actor metadata.
+
+---
+
+## 5. Verification & Tests
+1. Add/update backend tests in `demo_backend/src/tests/` covering:
+   - Staff login with Phone and with `STF-...` code; invalid password rejection; `must_change_password` flow.
+   - Strict hub isolation (`Howrah Hub` staff cannot read/bill `Kolkata Central` or `North 24 Parganas` products/customers even if passing a spoofed `locationId`).
+   - Role boundary (`GODOWN_STAFF` receives `403` on `/api/super-admin/*` and `/api/admin/*`).
+   - Session revocation (`session_version` bump on deactivate, password reset, and hub reassignment returns `401`).
+   - Walk-in bill & due-collection attribution stamps `created_by_code` / `created_by_name`.
+2. Verify all **5 existing `demo_backend` test suites** + new staff auth tests pass.
+3. Run `npx tsc --noEmit && npm run build` inside `super_admin_crm`, `admin_portal`, and `staff_pos`.
+4. Manually check:
+   - Sidebar shows separate **`WAREHOUSE`** and **`DISTRIBUTION`** sections + **`Staff Accounts`** under **`GOVERNANCE`**, with no duplicate icons.
+   - Creating a staff member for `Howrah Hub` in `super_admin_crm` immediately allows signing into `staff_pos` scoped strictly to `Howrah Hub` (showing only Howrah inventory/customers), stamps `STF-HWH-001` on bills, and reflects `Last Login` + `Active` under **Howrah Hub** in `Staff Accounts`.

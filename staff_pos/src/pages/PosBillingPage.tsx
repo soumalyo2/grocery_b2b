@@ -10,6 +10,7 @@ import {
   Store,
   Truck,
   UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -21,7 +22,7 @@ import {
   type PosContextResponse,
   type PosProduct,
 } from '../services/api';
-import type { ItemRate, PaymentMode } from '../../../shared/types';
+import type { ItemRate, PaymentMode, UserRole } from '../../../shared/types';
 import { printPosInvoice } from '../utils/printBill';
 import {
   CategoryIcon,
@@ -29,6 +30,7 @@ import {
   resolveProductPhotoKey,
 } from '../components/ProductPhoto';
 import { ModalCard } from '../components/ModalCard';
+import { StaffAddCustomerModal } from '../components/StaffAddCustomerModal';
 import { ACCOUNT_TYPE_LABELS } from '../utils/formatters';
 
 function shortCategoryLabel(name: string): string {
@@ -43,6 +45,7 @@ function shortCategoryLabel(name: string): string {
 
 interface PosBillingPageProps {
   token: string;
+  userRole?: UserRole;
   selectedGodownId?: string;
   onChangeGodownId?: (godownId: string) => void;
   refreshSignal?: number;
@@ -65,6 +68,7 @@ interface BillCartLine {
 
 export function PosBillingPage({
   token,
+  userRole,
   selectedGodownId: controlledGodownId,
   onChangeGodownId,
   refreshSignal,
@@ -89,6 +93,7 @@ export function PosBillingPage({
   // Customer
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
 
   // Bill lines, Fulfillment & Split Payments
   const [lines, setLines] = useState<BillCartLine[]>([]);
@@ -686,9 +691,20 @@ export function PosBillingPage({
               border: '1px solid var(--pos-border)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
-              <UserCheck size={13} color="var(--pos-navy)" />
-              Customer & Account Due
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700 }}>
+                <UserCheck size={13} color="var(--pos-navy)" />
+                Customer & Account Due
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '4px 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                onClick={() => setShowAddCustomerModal(true)}
+              >
+                <UserPlus size={12} />
+                + New Customer
+              </button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 8, marginBottom: 8 }}>
               <input
@@ -1282,6 +1298,27 @@ export function PosBillingPage({
           </div>
         )}
       </ModalCard>
+
+      {selectedGodownId && (
+        <StaffAddCustomerModal
+          open={showAddCustomerModal}
+          token={token}
+          godownId={selectedGodownId}
+          hubName={context?.godowns.find((g) => g.id === selectedGodownId)?.name || 'Assigned Hub'}
+          hubCode={context?.godowns.find((g) => g.id === selectedGodownId)?.code || 'HUB'}
+          userRole={userRole}
+          onClose={() => setShowAddCustomerModal(false)}
+          onCreated={async (cust) => {
+            await loadContext();
+            setSelectedCustomerId(cust.customer_id);
+            setCustomerSearch('');
+          }}
+          onSelectExisting={(existingId) => {
+            setSelectedCustomerId(existingId);
+            setCustomerSearch('');
+          }}
+        />
+      )}
     </>
   );
 }

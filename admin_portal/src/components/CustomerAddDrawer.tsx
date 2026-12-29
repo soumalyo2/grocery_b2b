@@ -87,6 +87,16 @@ export function CustomerAddDrawer({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (phoneCheck?.exists) return;
+    const cleanGstin = gstin.trim().toUpperCase();
+    if (cleanGstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGstin)) {
+      setError('Invalid 15-character Indian GSTIN format (e.g. 19AAAAA0000A1Z5)');
+      return;
+    }
+    const cleanEmail = email.trim();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter a valid email address');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -95,8 +105,8 @@ export function CustomerAddDrawer({
         owner_name: ownerName.trim(),
         account_type: accountType,
         phone: phone.trim(),
-        email: email.trim() || undefined,
-        gstin: gstin.trim().toUpperCase() || undefined,
+        email: cleanEmail || undefined,
+        gstin: cleanGstin || undefined,
         zone_route_id: zoneRouteId || undefined,
         address: address.trim() || undefined,
         landmark: landmark.trim() || undefined,
@@ -233,13 +243,13 @@ export function CustomerAddDrawer({
                     </select>
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>GSTIN (optional)</label>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>GSTIN (Optional)</label>
                     <input className="input" style={{ width: '100%', textTransform: 'uppercase' }} maxLength={15} value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="19AAAAA0000A1Z5" />
                   </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>Email (optional)</label>
-                    <input className="input" type="email" style={{ width: '100%' }} value={email} onChange={(e) => setEmail(e.target.value)} />
-                  </div>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>Email (Optional)</label>
+                  <input className="input" type="email" style={{ width: '100%' }} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="shop@example.com" />
                 </div>
               </div>
 

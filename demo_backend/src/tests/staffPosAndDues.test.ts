@@ -385,4 +385,136 @@ test('Staff POS Isolation, Due Collection Engine & Truck Receiving Suite', async
       ),
     (err: any) => err.statusCode === 422 || err.statusCode === 400
   );
+
+  // 6. Staff Customer Onboarding & Security Boundaries (createHubCustomer + HTTP /api/staff/customers)
+  const { createHubCustomer, checkCustomerPhone } = await import('../services/customerHubService');
+  const { loginUser } = await import('../services/authService');
+  const bcrypt = (await import('bcryptjs')).default;
+  const { createApp } = await import('../app');
+
+  const n24StaffId = uuidv4();
+  const staffPhone = `9${String(Date.now()).slice(-9)}`;
+  db.prepare(
+    `INSERT INTO users (id, name, phone, password_hash, role, location_id, is_active)
+     VALUES (?, 'N24 Counter Staff', ?, ?, 'GODOWN_STAFF', ?, 1)`
+  ).run(n24StaffId, staffPhone, bcrypt.hashSync('Staff@123', 10), n24.id);
+
+  const { token: n24StaffToken } = loginUser(staffPhone, 'Staff@123');
+  const app = createApp();
+  const server = app.listen(0);
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 6a. GET /api/staff/delivery-zones works for GODOWN_STAFF and ignores spoofed godown_id
+    const zonesRes = await fetch(`${baseUrl}/api/staff/delivery-zones?godown_id=${hwh.id}`, {
+      headers: { Authorization: `Bearer ${n24StaffToken}` },
+    });
+    assert.equal(zonesRes.status, 200);
+    const zonesBody = (await zonesRes.json()) as { zones: any[] };
+    assert.ok(Array.isArray(zonesBody.zones));
+
+    // 6b. 403 when GODOWN_STAFF attempts to set credit_limit > 0 or opening_due_amount > 0
+    const forbiddenCreditRes = await fetch(`${baseUrl}/api/staff/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${n24StaffToken}` },
+      body: JSON.stringify({
+        shop_name: 'Spoof Credit Shop',
+        owner_name: 'Owner',
+        account_type: 'REGULAR_B2B',
+        phone: '9876543210',
+        credit_limit: 5000,
+        portal_login_enabled: false,
+      }),
+    });
+    assert.equal(forbiddenCreditRes.status, 403);
+
+    // 6c. Successful creation with portal_login_enabled=true, spoofed godown_id ignored, Cache-Control: no-store
+    const newCustPhone = `98${String(Date.now()).slice(-8)}`;
+    const createRes = await fetch(`${baseUrl}/api/staff/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${n24StaffToken}` },
+      body: JSON.stringify({
+        godown_id: hwh.id, // should be ignored for GODOWN_STAFF
+        shop_name: 'N24 New Counter Shop',
+        owner_name: 'Ramesh Das',
+        account_type: 'REGULAR_B2B',
+        phone: newCustPhone,
+        email: 'ramesh@example.com',
+        gstin: '19AAAAA0000A1Z5',
+        pincode: '700124',
+        portal_login_enabled: true,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    assert.equal(createRes.headers.get('cache-control'), 'no-store');
+    const createdBody = (await createRes.json()) as any;
+    assert.ok(createdBody.customer.customer_id);
+    assert.ok(/^CUST-[A-Z0-9]+-\d+$/.test(createdBody.customer.customer_code));
+    assert.ok(createdBody.temporary_password);
+    assert.equal(createdBody.customer.godown_id, n24.id);
+
+    const custRow = db
+      .prepare('SELECT must_change_password, created_by FROM customers WHERE user_id = ?')
+      .get(createdBody.customer.customer_id) as any;
+    assert.equal(custRow.must_change_password, 1);
+    assert.equal(custRow.created_by, n24StaffId);
+
+    // 6d. Duplicate phone in same hub returns 409 PHONE_EXISTS with sameHub: true + existingCustomerId
+    const dupSameRes = await fetch(`${baseUrl}/api/staff/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${n24StaffToken}` },
+      body: JSON.stringify({
+        shop_name: 'Dup Same Hub',
+        owner_name: 'Dup Owner',
+        account_type: 'REGULAR_B2B',
+        phone: newCustPhone,
+        portal_login_enabled: false,
+      }),
+    });
+    assert.equal(dupSameRes.status, 409);
+    const dupSameBody = (await dupSameRes.json()) as any;
+    assert.equal(dupSameBody.code, 'PHONE_EXISTS');
+    assert.equal(dupSameBody.sameHub, true);
+    assert.equal(dupSameBody.existingCustomerId, createdBody.customer.customer_id);
+
+    // 6e. Duplicate phone in another hub returns 409 PHONE_EXISTS with sameHub: false & NO existingCustomerId
+    const hwhPhone = `97${String(Date.now()).slice(-8)}`;
+    createHubCustomer({
+      godownId: hwh.id,
+      shopName: 'HWH Secret Shop',
+      ownerName: 'HWH Owner',
+      accountType: 'REGULAR_B2B',
+      phone: hwhPhone,
+      creditLimit: 0,
+      openingDueAmount: 0,
+      portalLoginEnabled: false,
+      actorId: n24StaffId,
+      actorRole: 'SUPER_ADMIN',
+    });
+
+    const dupCrossRes = await fetch(`${baseUrl}/api/staff/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${n24StaffToken}` },
+      body: JSON.stringify({
+        shop_name: 'Cross Hub Probe',
+        owner_name: 'Probe',
+        account_type: 'REGULAR_B2B',
+        phone: hwhPhone,
+        portal_login_enabled: false,
+      }),
+    });
+    assert.equal(dupCrossRes.status, 409);
+    const dupCrossBody = (await dupCrossRes.json()) as any;
+    assert.equal(dupCrossBody.code, 'PHONE_EXISTS');
+    assert.equal(dupCrossBody.sameHub, false);
+    assert.equal(dupCrossBody.existingCustomerId, undefined);
+
+    const checkCross = checkCustomerPhone(hwhPhone, n24.id);
+    assert.equal(checkCross.exists, true);
+    assert.equal(checkCross.same_hub, false);
+    assert.equal((checkCross as any).shop_name, undefined);
+  } finally {
+    server.close();
+  }
 });
