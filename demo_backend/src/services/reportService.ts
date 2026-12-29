@@ -51,7 +51,7 @@ export function getDashboardMetrics(locationId?: string | null) {
     .prepare(`
       SELECT date(created_at) as day, COUNT(*) as count, COALESCE(SUM(grand_total_paise), 0) as valuePaise
       FROM bookings
-      ${locWhere}
+      WHERE status NOT IN ('REJECTED', 'CANCELLED') ${locationId ? 'AND location_id = ?' : ''}
       GROUP BY date(created_at)
       ORDER BY day DESC
       LIMIT 14

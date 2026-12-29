@@ -848,3 +848,201 @@ th.num-col, td.num-col {
 .clickable-row {
   cursor: pointer;
 }
+
+/* ============================================================================
+   Asymmetric Dashboard Charts & Zero-Dependency SVG Animations
+   ============================================================================ */
+:root {
+  --hub-kolkata-color: #1A2E40;
+}
+
+[data-theme="dark"] {
+  --hub-kolkata-color: #6D92B5;
+}
+
+.charts-grid-asymmetric {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (max-width: 1100px) {
+  .charts-grid-asymmetric {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kpi-grid-4 {
+  gap: 12px;
+}
+
+.kpi-card {
+  padding: 14px 16px;
+}
+
+.charts-grid-asymmetric .raised-card {
+  padding: 16px 20px;
+}
+
+.trend-chart-layout {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 54px;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.trend-y-col {
+  position: relative;
+  height: 170px;
+}
+
+.trend-plot-box {
+  position: relative;
+  height: 170px;
+  max-height: 185px;
+  width: 100%;
+}
+
+.trend-pill-col {
+  position: relative;
+  height: 170px;
+}
+
+@media (max-width: 768px) {
+  .trend-y-col,
+  .trend-plot-box,
+  .trend-pill-col {
+    height: 150px;
+  }
+}
+
+.trend-ref-pill {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+}
+
+@keyframes splineDraw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes areaClipReveal {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes nodePop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pillSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes avgLineFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
+.chart-spline-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: splineDraw 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.chart-area-clip-rect {
+  transform-origin: left center;
+  transform: scaleX(0);
+  animation: areaClipReveal 850ms cubic-bezier(0.22, 1, 0.36, 1) 120ms forwards;
+}
+
+.chart-node-dot {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nodePop 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transition: r 200ms cubic-bezier(0.22, 1, 0.36, 1), stroke-width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chart-avg-line {
+  opacity: 0;
+  animation: avgLineFade 400ms ease 320ms forwards;
+}
+
+.chart-ref-pill {
+  opacity: 0;
+  animation: pillSlideIn 350ms ease 450ms forwards;
+}
+
+.chart-halo-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chart-legend-row {
+  border-radius: 10px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  border: none;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  background: transparent;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-spline-path,
+  .chart-area-clip-rect,
+  .chart-node-dot,
+  .chart-avg-line,
+  .chart-ref-pill {
+    animation: none !important;
+    opacity: 1 !important;
+    stroke-dashoffset: 0 !important;
+    transform: none !important;
+  }
+  .chart-halo-ring,
+  .chart-legend-row {
+    transition: none !important;
+  }
+}

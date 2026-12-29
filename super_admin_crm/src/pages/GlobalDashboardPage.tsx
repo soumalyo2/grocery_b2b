@@ -22,9 +22,9 @@ import {
   filterByPeriod,
 } from '../components/FourZoneUI';
 import { ModalCard } from '../components/ModalCard';
+import { BookingVolumeTrendCard, HubShareCard } from '../components/DashboardCharts';
 import {
   BOOKING_STATUS_META,
-  fmtDayMonthShort,
   fmtInrPaise,
   formatWeightKg,
 } from '../utils/formatters';
@@ -70,8 +70,6 @@ export function GlobalDashboardPage({
   const [activeKpiFilter, setActiveKpiFilter] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [barMetric, setBarMetric] = useState<'value' | 'count'>('value');
-  const [hoveredHub, setHoveredHub] = useState<string | null>(null);
-  const [hoveredBar, setHoveredBar] = useState<string | null>(null);
 
   const [showQuickAction, setShowQuickAction] = useState(false);
   const [inspectBooking, setInspectBooking] = useState<any | null>(null);
@@ -98,13 +96,6 @@ export function GlobalDashboardPage({
   }, [metrics]);
 
   const trends = useMemo(() => fillTrendGaps(metrics?.bookingTrends || []), [metrics]);
-  const maxBar = useMemo(() => {
-    if (trends.length === 0) return 1;
-    return Math.max(
-      1,
-      ...trends.map((t: any) => (barMetric === 'value' ? t.valuePaise || 0 : t.count || 0))
-    );
-  }, [trends, barMetric]);
 
   const filteredBookings = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -134,7 +125,6 @@ export function GlobalDashboardPage({
 
   if (!metrics) return null;
 
-  const focusedHub = hubShare.find((h: any) => h.locationId === hoveredHub) || null;
   const totalNonRejected = Math.max(
     1,
     (metrics.totalBookings || 0) - (metrics.rejectedBookings || 0) - (metrics.cancelledBookings || 0)
@@ -282,228 +272,51 @@ export function GlobalDashboardPage({
         />
       </div>
 
-      {/* Charts & Triage */}
-      <div className="charts-grid-3">
-        {/* Hub Share Donut */}
-        <div className="raised-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h3 style={{ fontSize: 14, fontWeight: 800 }}>Hub Share Breakdown</h3>
-            {locationFilter && (
-              <button type="button" className="period-pill active" onClick={() => onChangeLocationFilter('')}>
-                Clear Hub
-              </button>
-            )}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <svg width="116" height="116" viewBox="0 0 120 120">
-              <circle cx="60" cy="60" r="44" fill="none" stroke="var(--pos-border)" strokeWidth="16" />
-              {(() => {
-                const circumference = 2 * Math.PI * 44;
-                let offset = 0;
-                return hubShare.map((h: any) => {
-                  const dash = (h.pct / 100) * circumference;
-                  const el = (
-                    <circle
-                      key={h.locationId}
-                      cx="60"
-                      cy="60"
-                      r="44"
-                      fill="none"
-                      stroke={h.color}
-                      strokeWidth={locationFilter === h.locationId ? '20' : '16'}
-                      strokeDasharray={`${dash} ${circumference - dash}`}
-                      strokeDashoffset={-offset}
-                      transform="rotate(-90 60 60)"
-                      style={{ cursor: 'pointer', transition: 'all 150ms ease' }}
-                      onMouseEnter={() => setHoveredHub(h.locationId)}
-                      onMouseLeave={() => setHoveredHub(null)}
-                      onClick={() => onChangeLocationFilter(locationFilter === h.locationId ? '' : h.locationId)}
-                    />
-                  );
-                  offset += dash;
-                  return el;
-                });
-              })()}
-              <text x="60" y="56" textAnchor="middle" fontSize="13" fontWeight="800" fill="var(--pos-charcoal)">
-                {focusedHub ? `${focusedHub.pct}%` : `${hubShare.length} Hubs`}
-              </text>
-              <text x="60" y="72" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--pos-muted)">
-                {focusedHub ? focusedHub.locationName.split(' ')[0] : 'Click slice'}
-              </text>
-            </svg>
+      {/* Asymmetric 2-Column Charts matching admin_portal */}
+      <div className="charts-grid-asymmetric">
+        <BookingVolumeTrendCard
+          trends={trends}
+          barMetric={barMetric}
+          onChangeMetric={setBarMetric}
+          selectedDay={selectedDay}
+          onSelectDay={(day) => setSelectedDay((prev) => (prev === day ? null : day))}
+        />
+        <HubShareCard
+          hubs={hubShare}
+          locationFilter={locationFilter}
+          onSelectLocationFilter={onChangeLocationFilter}
+        />
+      </div>
 
-            <div style={{ flex: 1, display: 'grid', gap: 6 }}>
-              {hubShare.map((h: any) => (
-                <button
-                  key={h.locationId}
-                  type="button"
-                  className="triage-row"
-                  style={{
-                    padding: '6px 9px',
-                    borderColor: locationFilter === h.locationId ? h.color : undefined,
-                  }}
-                  onMouseEnter={() => setHoveredHub(h.locationId)}
-                  onMouseLeave={() => setHoveredHub(null)}
-                  onClick={() => onChangeLocationFilter(locationFilter === h.locationId ? '' : h.locationId)}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700 }}>
-                    <span style={{ width: 9, height: 9, borderRadius: 99, background: h.color }} />
-                    {h.locationName}
-                  </span>
-                  <span className="num-col tabular" style={{ fontSize: 11.5 }}>{fmtInrPaise(h.val)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+      {/* Triage Queue & SLA */}
+      <div className="raised-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <h3 style={{ fontSize: 14, fontWeight: 800, margin: 0 }}>Triage Queue &amp; SLA</h3>
+          <span
+            className="pill badge-active tabular"
+            title="SLA = (Delivered + Active Accepted Bookings) / Total Non-Rejected & Non-Cancelled Bookings"
+          >
+            {slaPct}% SLA
+          </span>
         </div>
 
-        {/* Booking Volume Trend (Continuous DD/MM axis with zero-gap fill & Y-axis scale) */}
-        <div className="raised-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <div>
-              <h3 style={{ fontSize: 14, fontWeight: 800 }}>Booking Volume Trend</h3>
-              <div style={{ fontSize: 11, color: 'var(--pos-muted)' }}>
-                {barMetric === 'value' ? 'Daily order value (₹)' : 'Daily order count'}
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 4 }}>
-              <button
-                type="button"
-                className={`period-pill ${barMetric === 'value' ? 'active' : ''}`}
-                onClick={() => setBarMetric('value')}
-              >
-                ₹ Value
-              </button>
-              <button
-                type="button"
-                className={`period-pill ${barMetric === 'count' ? 'active' : ''}`}
-                onClick={() => setBarMetric('count')}
-              >
-                Orders
-              </button>
-            </div>
-          </div>
-
-          {trends.length === 0 ? (
-            <div className="empty-state" style={{ padding: '24px 10px' }}>No trend data recorded yet.</div>
-          ) : (
-            <div style={{ display: 'flex', gap: 8, alignItems: 'stretch', height: 132, paddingTop: 14 }}>
-              {/* Y-Axis Scale */}
-              <div
-                className="tabular"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  fontSize: 10,
-                  color: 'var(--pos-muted)',
-                  paddingBottom: 18,
-                  textAlign: 'right',
-                  minWidth: 42,
-                }}
-              >
-                <span>{barMetric === 'value' ? `₹${Math.round(maxBar / 100000)}k` : maxBar}</span>
-                <span>{barMetric === 'value' ? `₹${Math.round(maxBar / 200000)}k` : Math.round(maxBar / 2)}</span>
-                <span>{barMetric === 'value' ? '₹0' : '0'}</span>
-              </div>
-
-              <div style={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 6 }}>
-                {trends.map((t: any) => {
-                  const raw = barMetric === 'value' ? t.valuePaise || 0 : t.count || 0;
-                  const hPct = raw === 0 ? 4 : Math.max(12, Math.round((raw / maxBar) * 100));
-                  const isSelected = selectedDay === t.day;
-                  return (
-                    <div
-                      key={t.day}
-                      style={{
-                        flex: 1,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        height: '100%',
-                        justifyContent: 'flex-end',
-                        position: 'relative',
-                        cursor: 'pointer',
-                      }}
-                      onMouseEnter={() => setHoveredBar(t.day)}
-                      onMouseLeave={() => setHoveredBar(null)}
-                      onClick={() => setSelectedDay((prev) => (prev === t.day ? null : t.day))}
-                    >
-                      {hoveredBar === t.day && (
-                        <div
-                          className="tabular"
-                          style={{
-                            position: 'absolute',
-                            top: -16,
-                            background: 'var(--pos-navy)',
-                            color: '#FFFFFF',
-                            fontSize: 10,
-                            fontWeight: 700,
-                            padding: '2px 6px',
-                            borderRadius: 6,
-                            whiteSpace: 'nowrap',
-                            zIndex: 5,
-                          }}
-                        >
-                          {fmtDayMonthShort(t.day)}: {t.count} · {fmtInrPaise(t.valuePaise)}
-                        </div>
-                      )}
-                      <div
-                        style={{
-                          width: '100%',
-                          maxWidth: 24,
-                          height: `${hPct}%`,
-                          borderRadius: '6px 6px 2px 2px',
-                          background:
-                            raw === 0
-                              ? 'var(--pos-border)'
-                              : isSelected
-                              ? 'var(--pos-ochre)'
-                              : 'var(--pos-steel)',
-                          transition: 'all 150ms ease',
-                        }}
-                      />
-                      <span className="tabular" style={{ fontSize: 9.5, color: 'var(--pos-muted)', marginTop: 4, fontWeight: 700 }}>
-                        {fmtDayMonthShort(t.day)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Triage Queue & SLA */}
-        <div className="raised-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h3 style={{ fontSize: 14, fontWeight: 800 }}>Triage Queue & SLA</h3>
-            <span
-              className="pill badge-active tabular"
-              title="SLA = (Delivered + Active Accepted Bookings) / Total Non-Rejected & Non-Cancelled Bookings"
-            >
-              {slaPct}% SLA
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gap: 7 }}>
-            <button type="button" className="triage-row" onClick={() => setActiveKpiFilter('PENDING')}>
-              <span style={{ fontSize: 12.5, fontWeight: 700 }}>Pending Approvals</span>
-              <span className="pill badge-preparing tabular">{metrics.pendingBookings}</span>
-            </button>
-            <button type="button" className="triage-row" onClick={() => onNavigate('stock_conflicts')}>
-              <span style={{ fontSize: 12.5, fontWeight: 700 }}>Low Stock SKUs</span>
-              <span className="pill badge-due tabular">{metrics.lowStockCount}</span>
-            </button>
-            <button type="button" className="triage-row" onClick={() => onNavigate('cancellations')}>
-              <span style={{ fontSize: 12.5, fontWeight: 700 }}>Cancellation Requests</span>
-              <span className="pill badge-preparing tabular">{metrics.cancellationRequests || 0}</span>
-            </button>
-            <button type="button" className="triage-row" onClick={() => onNavigate('complaints')}>
-              <span style={{ fontSize: 12.5, fontWeight: 700 }}>Review Complaints</span>
-              <span className="pill badge-packed">Open →</span>
-            </button>
-          </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+          <button type="button" className="triage-row" onClick={() => setActiveKpiFilter('PENDING')}>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>Pending Approvals</span>
+            <span className="pill badge-preparing tabular">{metrics.pendingBookings}</span>
+          </button>
+          <button type="button" className="triage-row" onClick={() => onNavigate('stock_conflicts')}>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>Low Stock SKUs</span>
+            <span className="pill badge-due tabular">{metrics.lowStockCount}</span>
+          </button>
+          <button type="button" className="triage-row" onClick={() => onNavigate('cancellations')}>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>Cancellation Requests</span>
+            <span className="pill badge-preparing tabular">{metrics.cancellationRequests || 0}</span>
+          </button>
+          <button type="button" className="triage-row" onClick={() => onNavigate('complaints')}>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>Review Complaints</span>
+            <span className="pill badge-packed">Open →</span>
+          </button>
         </div>
       </div>
 
