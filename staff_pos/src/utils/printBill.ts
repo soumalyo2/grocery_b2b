@@ -97,7 +97,9 @@ export function printPosInvoice(invoice: InvoiceRecord): void {
 
   <div class="box">
     <div class="row"><span>Subtotal</span><span>${formatPaise(invoice.subtotal_paise)}</span></div>
-    ${invoice.delivery_fee_paise > 0 ? `<div class="row"><span>Delivery Fee</span><span>${formatPaise(invoice.delivery_fee_paise)}</span></div>` : ''}
+    <div class="row"><span>Type</span><span>${invoice.fulfillment_type === 'DELIVERY' ? 'Delivery' : invoice.fulfillment_type === 'PICKUP' ? 'Pickup' : 'Walk-In'}</span></div>
+    ${invoice.delivery_note ? `<div class="row"><span>Delivery Note</span><span>${invoice.delivery_note}</span></div>` : ''}
+    ${(invoice.fulfillment_type === 'DELIVERY' || invoice.delivery_fee_paise > 0) ? `<div class="row"><span>Delivery Charge</span><span>${invoice.delivery_fee_paise > 0 ? formatPaise(invoice.delivery_fee_paise) : 'Free (₹0.00)'}</span></div>` : ''}
     ${invoice.is_tax_enabled ? `<div class="row"><span>Tax (GST)</span><span>${formatPaise(invoice.tax_amount_paise)}</span></div>` : ''}
     <div class="row total"><span>Current Bill Total</span><span>${formatPaise(invoice.total_amount_paise)}</span></div>
   </div>

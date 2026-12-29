@@ -279,4 +279,110 @@ test('Staff POS Isolation, Due Collection Engine & Truck Receiving Suite', async
     actorRole: 'STAFF',
   });
   assert.equal(counted.status, 'COUNTED_BY_STAFF');
+
+  // 5. STAFF Walk-In vs Delivery fulfillment toggle & delivery charge persistence
+  const posProd = posCtx.products.find((p: any) => (p.stockByGodown[n24.id] ?? 0) >= 5 && p.rates.length > 0);
+  assert.ok(posProd);
+  const posRate = posProd.rates[0];
+
+  // 5a. WALK_IN forces delivery_fee_paise = 0 & delivery_note = null even if non-zero sent
+  const walkinInv = createInvoice(
+    {
+      branchId: n24.branch_id,
+      godownId: n24.id,
+      customerId: custId,
+      orderType: 'WALK_IN',
+      fulfillmentType: 'WALK_IN',
+      deliveryFeePaise: 15000,
+      deliveryNote: 'Should be cleared on walk-in',
+      isTaxEnabled: false,
+      items: [
+        {
+          productId: posProd.id,
+          itemRateId: posRate.id,
+          qty: 1,
+          unitType: posRate.unitType,
+          conversionFactor: posRate.conversionFactor,
+          unitPricePaise: posRate.sellingPricePaise,
+        },
+      ],
+      payments: [{ paymentMode: 'CASH', amountPaise: posRate.sellingPricePaise }],
+    },
+    staffActor
+  ) as any;
+  assert.equal(walkinInv.fulfillment_type, 'WALK_IN');
+  assert.equal(walkinInv.delivery_fee_paise, 0);
+  assert.equal(walkinInv.delivery_note, null);
+  assert.equal(walkinInv.total_amount_paise, posRate.sellingPricePaise);
+
+  // 5b. DELIVERY adds delivery_fee_paise into grandTotal, due, and customer_due_ledger
+  const delivInv = createInvoice(
+    {
+      branchId: n24.branch_id,
+      godownId: n24.id,
+      customerId: custId,
+      orderType: 'DELIVERY',
+      fulfillmentType: 'DELIVERY',
+      deliveryFeePaise: 15000,
+      deliveryNote: 'Tempo hire',
+      isTaxEnabled: false,
+      items: [
+        {
+          productId: posProd.id,
+          itemRateId: posRate.id,
+          qty: 1,
+          unitType: posRate.unitType,
+          conversionFactor: posRate.conversionFactor,
+          unitPricePaise: posRate.sellingPricePaise,
+        },
+      ],
+      payments: [],
+    },
+    staffActor
+  ) as any;
+  assert.equal(delivInv.fulfillment_type, 'DELIVERY');
+  assert.equal(delivInv.delivery_fee_paise, 15000);
+  assert.equal(delivInv.delivery_note, 'Tempo hire');
+  assert.equal(delivInv.total_amount_paise, posRate.sellingPricePaise + 15000);
+  assert.equal(delivInv.due_amount_paise, posRate.sellingPricePaise + 15000);
+
+  const ledgerDeliv = db
+    .prepare("SELECT amount_signed_paise FROM customer_due_ledger WHERE ref_id = ? AND entry_type = 'ORDER_INVOICE'")
+    .get(delivInv.invoice_number) as any;
+  assert.equal(ledgerDeliv.amount_signed_paise, posRate.sellingPricePaise + 15000);
+
+  // 5c. Unknown fulfillmentType rejected with 400; negative deliveryFeePaise rejected
+  assert.throws(
+    () =>
+      createInvoice(
+        {
+          branchId: n24.branch_id,
+          godownId: n24.id,
+          customerId: custId,
+          orderType: 'WALK_IN',
+          fulfillmentType: 'INVALID_MODE' as any,
+          items: [{ productId: posProd.id, itemRateId: posRate.id, qty: 1, unitPricePaise: posRate.sellingPricePaise }],
+          payments: [],
+        },
+        staffActor
+      ),
+    (err: any) => err.statusCode === 400
+  );
+  assert.throws(
+    () =>
+      createInvoice(
+        {
+          branchId: n24.branch_id,
+          godownId: n24.id,
+          customerId: custId,
+          orderType: 'DELIVERY',
+          fulfillmentType: 'DELIVERY',
+          deliveryFeePaise: -500,
+          items: [{ productId: posProd.id, itemRateId: posRate.id, qty: 1, unitPricePaise: posRate.sellingPricePaise }],
+          payments: [],
+        },
+        staffActor
+      ),
+    (err: any) => err.statusCode === 422 || err.statusCode === 400
+  );
 });

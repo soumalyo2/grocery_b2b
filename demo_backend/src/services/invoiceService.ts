@@ -48,7 +48,7 @@ function assertActorInvoiceAccess(
 
 export type CreateInvoiceInput = Omit<CreateInvoicePayload, 'customerId'> & {
   customerId?: string;
-  fulfillmentType?: 'DELIVERY' | 'PICKUP';
+  fulfillmentType?: 'WALK_IN' | 'DELIVERY' | 'PICKUP';
   deliveryNote?: string | null;
   idempotencyKey?: string | null;
   confirmCreditOverride?: boolean;
@@ -224,10 +224,28 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
     const previousDuePaise = customer.current_due_paise ?? 0;
     const creditLimitPaise = customer.credit_limit_paise ?? 0;
     const isTaxEnabled = payload.isTaxEnabled ? 1 : 0;
-    const fulfillmentType = payload.fulfillmentType === 'PICKUP' ? 'PICKUP' : 'DELIVERY';
+    if (
+      payload.fulfillmentType &&
+      !['WALK_IN', 'DELIVERY', 'PICKUP'].includes(payload.fulfillmentType)
+    ) {
+      throw new AppError(400, 'Invalid fulfillmentType');
+    }
+    const fulfillmentType =
+      payload.fulfillmentType === 'WALK_IN' || payload.fulfillmentType === 'PICKUP'
+        ? payload.fulfillmentType
+        : payload.fulfillmentType === 'DELIVERY'
+        ? 'DELIVERY'
+        : payload.orderType === 'WALK_IN'
+        ? 'WALK_IN'
+        : 'DELIVERY';
     const deliveryFeePaise =
-      fulfillmentType === 'PICKUP' ? 0 : Math.max(0, Math.round(payload.deliveryFeePaise ?? 0));
-    const deliveryNote = fulfillmentType === 'PICKUP' ? null : (payload.deliveryNote?.trim() || null);
+      fulfillmentType === 'PICKUP' || fulfillmentType === 'WALK_IN'
+        ? 0
+        : Math.max(0, Math.round(payload.deliveryFeePaise ?? 0));
+    const deliveryNote =
+      fulfillmentType === 'PICKUP' || fulfillmentType === 'WALK_IN'
+        ? null
+        : payload.deliveryNote?.trim() || null;
 
     let subtotalPaise = 0;
     let totalTaxPaise = 0;
