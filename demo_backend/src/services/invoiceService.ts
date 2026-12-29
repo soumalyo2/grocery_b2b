@@ -831,7 +831,10 @@ export function listInvoices(
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   return db
     .prepare(`
-      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone
+      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone,
+             (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'CASH') AS cash_at_billing_paise,
+             (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'UPI') AS upi_at_billing_paise,
+             (SELECT COUNT(*) FROM invoice_returns ir WHERE ir.invoice_id = i.id) AS returns_count
       FROM invoices i
       JOIN branches b ON b.id = i.branch_id
       JOIN locations l ON l.id = i.godown_id
@@ -846,7 +849,10 @@ export function getInvoiceById(invoiceId: string, actor: AuthenticatedUser) {
   const db = getDb();
   const invoice = db
     .prepare(`
-      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone
+      SELECT i.*, b.name AS branch_name, l.name AS godown_name, u.name AS customer_name, u.phone AS customer_phone,
+             (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'CASH') AS cash_at_billing_paise,
+             (SELECT COALESCE(SUM(ip.amount_paise), 0) FROM invoice_payments ip WHERE ip.invoice_id = i.id AND ip.is_due_collection = 0 AND ip.payment_mode = 'UPI') AS upi_at_billing_paise,
+             (SELECT COUNT(*) FROM invoice_returns ir WHERE ir.invoice_id = i.id) AS returns_count
       FROM invoices i
       JOIN branches b ON b.id = i.branch_id
       JOIN locations l ON l.id = i.godown_id

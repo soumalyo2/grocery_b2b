@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Banknote, CheckCircle2, Printer, RotateCcw, Search, WifiOff } from 'lucide-react';
+import {
+  AlertTriangle,
+  Banknote,
+  Calendar,
+  CheckCircle2,
+  Download,
+  FileText,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Users,
+  Wallet,
+  WifiOff,
+} from 'lucide-react';
 import { rupeesInputToPaise, staffPosApi } from '../services/api';
 import { ModalCard } from '../components/ModalCard';
 import {
@@ -10,6 +24,19 @@ import {
   PAYMENT_MODE_LABELS,
 } from '../utils/formatters';
 import { printDueReceiptV2 } from '../utils/printBill';
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function fmtDdMmYyyy(iso: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return 'DD/MM/YYYY';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
 
 function daysAgoLabel(raw?: string | null): string {
   if (!raw) return '';
@@ -54,12 +81,15 @@ export function DueCollectionPage({
   const [receipts, setReceipts] = useState<any[]>([]);
   const [rcpSearch, setRcpSearch] = useState('');
   const [rcpMode, setRcpMode] = useState('');
-  const [rcpDate, setRcpDate] = useState('');
+  const [rcpDateFrom, setRcpDateFrom] = useState('');
+  const [rcpDateTo, setRcpDateTo] = useState('');
   const [rcpPage, setRcpPage] = useState(1);
   const [rcpPageSize, setRcpPageSize] = useState(15);
   const [rcpTotal, setRcpTotal] = useState(0);
   const [rcpPages, setRcpPages] = useState(1);
   const [viewReceiptModal, setViewReceiptModal] = useState<any | null>(null);
+  const [todayDueSplit, setTodayDueSplit] = useState({ cashPaise: 0, upiPaise: 0 });
+  const [todayBillingSplit, setTodayBillingSplit] = useState({ cashPaise: 0, upiPaise: 0, billsCount: 0 });
 
   // Collect Payment ModalCard state
   const [collectTarget, setCollectTarget] = useState<{ customer: any; items: any[] } | null>(null);
@@ -77,23 +107,48 @@ export function DueCollectionPage({
   const [receiptConfirmed, setReceiptConfirmed] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const today = useMemo(() => toIsoDate(new Date()), []);
+
   const loadCustomers = useCallback(async () => {
     try {
-      const res = await staffPosApi.getDuesCustomers(token);
+      const [res, todayRcpRes, invRes] = await Promise.all([
+        staffPosApi.getDuesCustomers(token),
+        staffPosApi.listDueReceipts(token, { dateFrom: today, dateTo: today, limit: 200 }).catch(() => ({ items: [] })),
+        staffPosApi.listInvoices(token).catch(() => ({ invoices: [] })),
+      ]);
       setCustomers(res.items || []);
       if (res.kpis) setKpis(res.kpis);
+
+      let dueCash = 0;
+      let dueUpi = 0;
+      (todayRcpRes.items || []).forEach((r: any) => {
+        (r.payments || []).forEach((p: any) => {
+          if (p.payment_mode === 'CASH') dueCash += Number(p.amount_paise || 0);
+          if (p.payment_mode === 'UPI') dueUpi += Number(p.amount_paise || 0);
+        });
+      });
+      setTodayDueSplit({ cashPaise: dueCash, upiPaise: dueUpi });
+
+      const todayInvs = (invRes.invoices || []).filter(
+        (i: any) => String(i.created_at || i.createdAt || '').slice(0, 10) === today
+      );
+      setTodayBillingSplit({
+        billsCount: todayInvs.length,
+        cashPaise: todayInvs.reduce((s: number, i: any) => s + Number(i.cash_at_billing_paise || 0), 0),
+        upiPaise: todayInvs.reduce((s: number, i: any) => s + Number(i.upi_at_billing_paise || 0), 0),
+      });
     } catch {
       // ignore
     }
-  }, [token]);
+  }, [token, today]);
 
   const loadReceipts = useCallback(async () => {
     try {
       const res = await staffPosApi.listDueReceipts(token, {
         search: rcpSearch.trim() || undefined,
         mode: rcpMode || undefined,
-        dateFrom: rcpDate || undefined,
-        dateTo: rcpDate || undefined,
+        dateFrom: rcpDateFrom || undefined,
+        dateTo: rcpDateTo || undefined,
         page: rcpPage,
         limit: rcpPageSize,
       });
@@ -103,15 +158,12 @@ export function DueCollectionPage({
     } catch {
       // ignore
     }
-  }, [token, rcpSearch, rcpMode, rcpDate, rcpPage, rcpPageSize]);
+  }, [token, rcpSearch, rcpMode, rcpDateFrom, rcpDateTo, rcpPage, rcpPageSize]);
 
   useEffect(() => {
     void loadCustomers();
-  }, [loadCustomers, refreshSignal]);
-
-  useEffect(() => {
-    if (tab === 'receipts') void loadReceipts();
-  }, [tab, loadReceipts, refreshSignal]);
+    void loadReceipts();
+  }, [loadCustomers, loadReceipts, refreshSignal]);
 
   const openCollectModal = useCallback(
     async (customerId: string) => {
@@ -171,7 +223,7 @@ export function DueCollectionPage({
 
   useEffect(() => {
     setRcpPage(1);
-  }, [rcpSearch, rcpMode, rcpDate, rcpPageSize]);
+  }, [rcpSearch, rcpMode, rcpDateFrom, rcpDateTo, rcpPageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / pageSize));
   const pagedCustomers = filteredCustomers.slice((page - 1) * pageSize, page * pageSize);
@@ -258,97 +310,202 @@ export function DueCollectionPage({
     }
   };
 
+  const exportDuesCsv = () => {
+    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const headers = ['Customer Code', 'Shop Name', 'Phone', 'Account Type', 'Open Bills', 'Credit Limit (INR)', 'Pending Due (INR)'];
+    const rows = customers.map((c) => [
+      c.customerCode || '',
+      c.shopName || '',
+      c.phone || '',
+      ACCOUNT_TYPE_LABELS[c.accountType] || c.accountType,
+      c.openBillsCount ?? 0,
+      ((c.creditLimitPaise ?? 0) / 100).toFixed(2),
+      ((c.totalPendingDuePaise ?? 0) / 100).toFixed(2),
+    ]);
+    const csv = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `due-ledger-${today}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const printDaySummary = () => {
+    const totalCash = todayBillingSplit.cashPaise + todayDueSplit.cashPaise;
+    const totalUpi = todayBillingSplit.upiPaise + todayDueSplit.upiPaise;
+    const win = window.open('', '_blank', 'width=420,height=640');
+    if (!win) return;
+    win.document.write(`<!doctype html><html><head><title>Day Drawer Summary</title><style>
+      body{font-family:monospace;padding:18px;color:#111;font-size:13px}
+      h2{margin:0 0 4px;font-size:16px}
+      hr{border:none;border-top:1px dashed #666;margin:10px 0}
+      .row{display:flex;justify-content:space-between;margin:4px 0}
+      .bold{font-weight:700}
+    </style></head><body>
+      <h2>M. I. Traders — Day Drawer Summary</h2>
+      <div>${godownName} · ${fmtDdMmYyyy(today)}</div>
+      <hr/>
+      <div class="bold">1. At-Billing Collections (${todayBillingSplit.billsCount} bills)</div>
+      <div class="row"><span>Cash</span><span>${fmtInrPaise(todayBillingSplit.cashPaise)}</span></div>
+      <div class="row"><span>UPI</span><span>${fmtInrPaise(todayBillingSplit.upiPaise)}</span></div>
+      <hr/>
+      <div class="bold">2. Due Recovery Collections</div>
+      <div class="row"><span>Cash</span><span>${fmtInrPaise(todayDueSplit.cashPaise)}</span></div>
+      <div class="row"><span>UPI</span><span>${fmtInrPaise(todayDueSplit.upiPaise)}</span></div>
+      <div class="row bold"><span>Total Due Recovered</span><span>${fmtInrPaise(kpis.collectedTodayPaise)}</span></div>
+      <hr/>
+      <div class="bold">3. Combined Drawer Totals</div>
+      <div class="row bold"><span>Total Cash in Drawer</span><span>${fmtInrPaise(totalCash)}</span></div>
+      <div class="row bold"><span>Total UPI Received</span><span>${fmtInrPaise(totalUpi)}</span></div>
+      <div class="row bold"><span>Grand Total</span><span>${fmtInrPaise(totalCash + totalUpi)}</span></div>
+      <script>window.print();</script>
+    </body></html>`);
+    win.document.close();
+  };
+
   return (
     <div style={{ display: 'grid', gap: 14 }}>
-      <div>
-        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>Collect Due</h2>
-        <div style={{ fontSize: 12.5, color: 'var(--pos-muted)', marginTop: 2 }}>
-          Collect partial, full, or split Cash/UPI payments for {godownName} customers and print receipts.
+      {/* Header */}
+      <div className="pos-page-header">
+        <div className="pos-page-title-wrap">
+          <div className="pos-page-icon">
+            <Banknote size={18} />
+          </div>
+          <div>
+            <h1 className="pos-page-title">Collect Due</h1>
+            <p className="pos-page-subtitle">
+              Collect partial, full, or split Cash/UPI payments for {godownName} customers and print receipts.
+            </p>
+          </div>
+        </div>
+        <div className="pos-page-actions">
+          <button type="button" className="btn btn-outline" onClick={() => { void loadCustomers(); void loadReceipts(); }}>
+            <RefreshCw size={13} /> Refresh
+          </button>
+          <button type="button" className="btn btn-outline" onClick={exportDuesCsv} disabled={customers.length === 0}>
+            <Download size={13} /> Export CSV
+          </button>
+          <button type="button" className="btn btn-primary" onClick={printDaySummary}>
+            <Printer size={13} /> Print Day Summary
+          </button>
         </div>
       </div>
 
-      {/* 4 KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
-        <div className="card" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pos-muted)' }}>CUSTOMERS WITH DUES</div>
-          <div className="tabular" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{kpis.customersWithDues}</div>
+      {/* 4 KPI Cards (Zero border-left crescent) */}
+      <div className="pos-kpi-grid">
+        <div className="pos-kpi-card">
+          <div className="pos-kpi-top">
+            <span className="pos-kpi-label">CUSTOMERS WITH DUES</span>
+            <span className="pos-kpi-icon" style={{ background: 'var(--accent-soft)', color: 'var(--pos-navy)' }}>
+              <Users size={16} />
+            </span>
+          </div>
+          <div className="pos-kpi-value">{kpis.customersWithDues}</div>
+          <div className="pos-kpi-sub">Active accounts in {godownName}</div>
         </div>
-        <div className="card" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pos-muted)' }}>TOTAL OPEN BILLS</div>
-          <div className="tabular" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{kpis.totalOpenBills}</div>
+
+        <div className="pos-kpi-card">
+          <div className="pos-kpi-top">
+            <span className="pos-kpi-label">TOTAL OPEN BILLS</span>
+            <span className="pos-kpi-icon" style={{ background: 'rgba(75, 107, 136, 0.12)', color: 'var(--pos-steel)' }}>
+              <FileText size={16} />
+            </span>
+          </div>
+          <div className="pos-kpi-value">{kpis.totalOpenBills}</div>
+          <div className="pos-kpi-sub">Unsettled / partial bills</div>
         </div>
-        <div className="card" style={{ padding: '14px 16px', borderLeft: '4px solid #B44332' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pos-muted)' }}>TOTAL PENDING DUES</div>
-          <div className="tabular" style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: '#B44332' }}>
+
+        <div className="pos-kpi-card">
+          <div className="pos-kpi-top">
+            <span className="pos-kpi-label">TOTAL PENDING DUES</span>
+            <span className="pos-kpi-icon" style={{ background: 'var(--due-soft)', color: 'var(--pos-due)' }}>
+              <AlertTriangle size={16} />
+            </span>
+          </div>
+          <div className="pos-kpi-value" style={{ color: 'var(--pos-due)' }}>
             {fmtInrPaise(kpis.totalPendingDuesPaise)}
           </div>
+          <div className="pos-kpi-sub">Across {kpis.customersWithDues} accounts</div>
         </div>
-        <div className="card" style={{ padding: '14px 16px', borderLeft: '4px solid #5D7260' }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pos-muted)' }}>COLLECTED TODAY</div>
-          <div className="tabular" style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: '#2D6A3E' }}>
+
+        <div className="pos-kpi-card">
+          <div className="pos-kpi-top">
+            <span className="pos-kpi-label">DUE RECOVERED TODAY</span>
+            <span className="pos-kpi-icon" style={{ background: 'var(--sage-soft)', color: 'var(--pos-sage)' }}>
+              <Wallet size={16} />
+            </span>
+          </div>
+          <div className="pos-kpi-value" style={{ color: '#2D6A3E' }}>
             {fmtInrPaise(kpis.collectedTodayPaise)}
+          </div>
+          <div className="pos-kpi-sub">
+            Cash {fmtInrPaise(todayDueSplit.cashPaise)} · UPI {fmtInrPaise(todayDueSplit.upiPaise)}
           </div>
         </div>
       </div>
 
-      {/* 2 Underline Tabs */}
-      <div style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--pos-border)' }}>
+      {/* 2 Underline Tabs with Counts */}
+      <div className="pos-underline-tabs">
         <button
           type="button"
+          className={`pos-underline-tab ${tab === 'customers' ? 'active' : ''}`}
           onClick={() => setTab('customers')}
-          style={{
-            padding: '8px 4px',
-            background: 'none',
-            border: 'none',
-            borderBottom: tab === 'customers' ? '2px solid #1A2E40' : '2px solid transparent',
-            fontWeight: tab === 'customers' ? 800 : 600,
-            color: tab === 'customers' ? 'var(--pos-charcoal)' : 'var(--pos-muted)',
-            cursor: 'pointer',
-          }}
         >
-          Customers With Dues ({customers.length})
+          <span>Customers With Dues</span>
+          <span className="pos-tab-count">{customers.length}</span>
         </button>
         <button
           type="button"
+          className={`pos-underline-tab ${tab === 'receipts' ? 'active' : ''}`}
           onClick={() => setTab('receipts')}
-          style={{
-            padding: '8px 4px',
-            background: 'none',
-            border: 'none',
-            borderBottom: tab === 'receipts' ? '2px solid #1A2E40' : '2px solid transparent',
-            fontWeight: tab === 'receipts' ? 800 : 600,
-            color: tab === 'receipts' ? 'var(--pos-charcoal)' : 'var(--pos-muted)',
-            cursor: 'pointer',
-          }}
         >
-          Recent Collections
+          <span>Recent Collections</span>
+          <span className="pos-tab-count">{rcpTotal}</span>
         </button>
       </div>
 
       {tab === 'customers' && (
         <>
-          <div className="card" style={{ padding: '10px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ position: 'relative', flex: '1 1 240px' }}>
-              <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--pos-muted)' }} />
-              <input className="input" style={{ width: '100%', paddingLeft: 32 }} placeholder="Search shop, owner, phone, or customer code..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <div className="pos-filter-card">
+            <div className="pos-filter-row">
+              <div className="pos-filter-search">
+                <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--pos-muted)' }} />
+                <input
+                  className="input"
+                  style={{ width: '100%', paddingLeft: 32 }}
+                  placeholder="Search shop, owner, phone, or customer code..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <select className="select pos-filter-select" value={accountTypeFilter} onChange={(e) => setAccountTypeFilter(e.target.value)}>
+                <option value="">All Account Types</option>
+                <option value="REGULAR_B2B">Regular B2B</option>
+                <option value="CREDIT_B2B">Credit B2B</option>
+                <option value="WALKIN_CASH">Walk-In Cash</option>
+                <option value="HORECA">HoReCa</option>
+              </select>
+              <select className="select pos-filter-select" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)}>
+                <option value="highest_due">Sort: Highest Due</option>
+                <option value="oldest_bill">Sort: Oldest Unpaid Bill</option>
+                <option value="name">Sort: Shop Name A–Z</option>
+              </select>
+              {(search || accountTypeFilter || sortBy !== 'highest_due') && (
+                <button
+                  type="button"
+                  className="pos-clear-btn"
+                  onClick={() => {
+                    setSearch('');
+                    setAccountTypeFilter('');
+                    setSortBy('highest_due');
+                  }}
+                >
+                  <RotateCcw size={13} /> Clear
+                </button>
+              )}
             </div>
-            <select className="select" value={accountTypeFilter} onChange={(e) => setAccountTypeFilter(e.target.value)}>
-              <option value="">All Account Types</option>
-              <option value="REGULAR_B2B">Regular B2B</option>
-              <option value="CREDIT_B2B">Credit B2B</option>
-              <option value="WALKIN_CASH">Walk-In Cash</option>
-              <option value="HORECA">HoReCa</option>
-            </select>
-            <select className="select" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)}>
-              <option value="highest_due">Sort: Highest Due</option>
-              <option value="oldest_bill">Sort: Oldest Unpaid Bill</option>
-              <option value="name">Sort: Shop Name A–Z</option>
-            </select>
-            {(search || accountTypeFilter) && (
-              <button type="button" onClick={() => { setSearch(''); setAccountTypeFilter(''); }} style={{ background: 'none', border: 'none', color: '#4B6B88', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <RotateCcw size={13} /> Clear
-              </button>
-            )}
           </div>
 
           <div className="table-card">
@@ -437,17 +594,69 @@ export function DueCollectionPage({
 
       {tab === 'receipts' && (
         <>
-          <div className="card" style={{ padding: '10px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <input className="input" style={{ flex: '1 1 220px' }} placeholder="Search Receipt #, customer, phone, or UTR..." value={rcpSearch} onChange={(e) => setRcpSearch(e.target.value)} />
-            <select className="select" value={rcpMode} onChange={(e) => setRcpMode(e.target.value)}>
-              <option value="">All Payment Modes</option>
-              <option value="CASH">Cash</option>
-              <option value="UPI">UPI</option>
-              <option value="BANK_TRANSFER">Bank Transfer</option>
-              <option value="CHEQUE">Cheque</option>
-              <option value="SPLIT">Split (Cash + UPI)</option>
-            </select>
-            <input className="input" type="date" value={rcpDate} onChange={(e) => setRcpDate(e.target.value)} />
+          <div className="pos-filter-card">
+            <div className="pos-filter-row">
+              <div className="pos-filter-search">
+                <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--pos-muted)' }} />
+                <input
+                  className="input"
+                  style={{ width: '100%', paddingLeft: 32 }}
+                  placeholder="Search receipt no., customer, or phone..."
+                  value={rcpSearch}
+                  onChange={(e) => setRcpSearch(e.target.value)}
+                />
+              </div>
+
+              <div className="pos-preset-pills">
+                {(
+                  [
+                    ['', 'All'],
+                    ['CASH', 'Cash'],
+                    ['UPI', 'UPI'],
+                    ['SPLIT', 'Split'],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m || 'all'}
+                    type="button"
+                    className={`pos-preset-pill ${rcpMode === m ? 'active' : ''}`}
+                    onClick={() => setRcpMode(m)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="pos-date-group">
+                <span className="pos-date-label">From</span>
+                <label className="pos-date-wrap">
+                  <span>{fmtDdMmYyyy(rcpDateFrom)}</span>
+                  <Calendar size={13} color="var(--pos-muted)" />
+                  <input type="date" value={rcpDateFrom} onChange={(e) => setRcpDateFrom(e.target.value)} />
+                </label>
+                <span className="pos-date-label">To</span>
+                <label className="pos-date-wrap">
+                  <span>{fmtDdMmYyyy(rcpDateTo)}</span>
+                  <Calendar size={13} color="var(--pos-muted)" />
+                  <input type="date" value={rcpDateTo} onChange={(e) => setRcpDateTo(e.target.value)} />
+                </label>
+              </div>
+
+              {(rcpSearch || rcpMode || rcpDateFrom || rcpDateTo) && (
+                <button
+                  type="button"
+                  className="pos-clear-btn"
+                  onClick={() => {
+                    setRcpSearch('');
+                    setRcpMode('');
+                    setRcpDateFrom('');
+                    setRcpDateTo('');
+                  }}
+                >
+                  <RotateCcw size={13} /> Clear
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="table-card">
