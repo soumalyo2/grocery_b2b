@@ -11,7 +11,9 @@ import type { UserDto, UserRole } from '../../../shared/types';
 export class AppError extends Error {
   constructor(
     public statusCode: number,
-    message: string
+    message: string,
+    public code?: string,
+    public details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'AppError';

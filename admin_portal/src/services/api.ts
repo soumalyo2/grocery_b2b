@@ -9,7 +9,13 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, token?: stri
 
   const res = await fetch(`${API_URL}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err: any = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    if (data.code) err.code = data.code;
+    Object.assign(err, data);
+    throw err;
+  }
   return data as T;
 }
 

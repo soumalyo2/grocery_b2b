@@ -3,7 +3,7 @@ import { Banknote, CheckCircle2, Eye, FileText, Lock, Minus, Plus, Printer, Refr
 import { adminApi, formatRupees, rupeesInputToPaise } from '../services/api';
 import { printDueReceipt, type PrintableDueReceipt } from '../../../shared/utils/posPrint';
 import { DetailModal } from '../components/DetailModal';
-import { ProductPhoto } from '../components/ProductPhoto';
+import { printAdminA4Invoice, printAdminThermal80mm } from '../utils/printInvoice';
 
 export function DueCollectionsPage({
   token,
@@ -690,18 +690,34 @@ export function BranchInvoicesPage({
           ]}
           footerActions={
             !showReturn ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const first = returnableItems.find((i: any) => i.remaining > 0) ?? returnableItems[0];
-                  setSelectedItemId(first?.id ?? '');
-                  setQtyText(String(Math.min(1, first?.remaining ?? 1)));
-                  setShowReturn(true);
-                }}
-              >
-                <RotateCcw size={14} /> Process Item Return
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => printAdminThermal80mm(selected)}
+                >
+                  <Printer size={14} /> Thermal 80mm
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => printAdminA4Invoice(selected)}
+                >
+                  <FileText size={14} /> A4 Invoice
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const first = returnableItems.find((i: any) => i.remaining > 0) ?? returnableItems[0];
+                    setSelectedItemId(first?.id ?? '');
+                    setQtyText(String(Math.min(1, first?.remaining ?? 1)));
+                    setShowReturn(true);
+                  }}
+                >
+                  <RotateCcw size={14} /> Process Item Return
+                </button>
+              </>
             ) : (
               <>
                 <button
@@ -750,6 +766,37 @@ export function BranchInvoicesPage({
                   ))}
                 </tbody>
               </table>
+            </div>
+            <div
+              style={{
+                marginTop: 12,
+                paddingTop: 10,
+                borderTop: '1px solid var(--pos-border)',
+                display: 'grid',
+                gap: 4,
+                fontSize: 12.5,
+                maxWidth: 320,
+                marginLeft: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--pos-muted)' }}>Subtotal</span>
+                <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{formatRupees(selected.subtotal_paise)}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--pos-muted)' }}>
+                  Delivery Charge{selected.delivery_note ? ` (${selected.delivery_note})` : ''}
+                </span>
+                <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {Number(selected.delivery_fee_paise ?? 0) > 0
+                    ? formatRupees(selected.delivery_fee_paise)
+                    : 'Free (₹0.00)'}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, color: 'var(--pos-navy)' }}>
+                <span>Grand Total</span>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatRupees(selected.total_amount_paise)}</span>
+              </div>
             </div>
           </div>
 
@@ -879,752 +926,5 @@ export function BranchInvoicesPage({
   );
 }
 
-export function AdminAssistedOrderPage({
-  token,
-  locationId,
-  onDataChanged,
-  initialCustomerId,
-}: {
-  token: string;
-  locationId?: string | null;
-  onDataChanged?: () => void;
-  initialCustomerId?: string;
-}) {
-  const [context, setContext] = useState<any | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
 
-  const [customerMode, setCustomerMode] = useState<'EXISTING' | 'WALK_IN'>('EXISTING');
-  const [customerSearch, setCustomerSearch] = useState('');
-  const [customerId, setCustomerId] = useState(initialCustomerId || '');
-
-  useEffect(() => {
-    if (initialCustomerId) {
-      setCustomerMode('EXISTING');
-      setCustomerId(initialCustomerId);
-    }
-  }, [initialCustomerId]);
-  const [walkInName, setWalkInName] = useState('');
-  const [walkInPhone, setWalkInPhone] = useState('');
-  const [walkInAddress, setWalkInAddress] = useState('');
-  const [godownId, setGodownId] = useState('');
-  const [productSearch, setProductSearch] = useState('');
-  const [selectedProductId, setSelectedProductId] = useState('');
-  const [selectedRateIdx, setSelectedRateIdx] = useState(0);
-  const [qtyInput, setQtyInput] = useState('1');
-  const [deliveryFeeInput, setDeliveryFeeInput] = useState('0');
-  const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<any[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [paymentMode, setPaymentMode] = useState<'CASH' | 'UPI' | 'SPLIT' | 'FULL_DUE'>('CASH');
-  const [cashPaidInput, setCashPaidInput] = useState('');
-  const [upiPaidInput, setUpiPaidInput] = useState('');
-
-  useEffect(() => {
-    setLoading(true);
-    adminApi
-      .getPosContext(token)
-      .then((res) => {
-        setContext(res);
-        if (res.godowns?.length) {
-          const preferred = locationId ? res.godowns.find((g: any) => g.id === locationId) : null;
-          setGodownId((preferred || res.godowns[0]).id);
-        }
-        if (res.customers?.length) setCustomerId(res.customers[0].id);
-        if (res.products?.length) setSelectedProductId(res.products[0].id);
-      })
-      .catch((e: any) => setError(e.message || 'Failed to load POS context'))
-      .finally(() => setLoading(false));
-  }, [token]);
-
-  const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
-    return (context?.customers || []).filter(
-      (c: any) =>
-        !q ||
-        String(c.shopName || '').toLowerCase().includes(q) ||
-        String(c.phone || '').includes(q)
-    );
-  }, [context, customerSearch]);
-
-  const selectedCustomer = (context?.customers || []).find((c: any) => c.id === customerId);
-  const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
-    return (context?.products || []).filter(
-      (p: any) =>
-        !q || String(p.name || '').toLowerCase().includes(q) || String(p.sku || '').toLowerCase().includes(q)
-    );
-  }, [context, productSearch]);
-
-  const selectedProduct = (context?.products || []).find((p: any) => p.id === selectedProductId);
-  const activeRate = selectedProduct?.rates?.[selectedRateIdx] ?? selectedProduct?.rates?.[0] ?? null;
-
-  const subtotalPaise = lines.reduce((sum, l) => sum + Math.round(l.qty * l.unitPricePaise), 0);
-  const deliveryFeePaise = rupeesInputToPaise(deliveryFeeInput);
-  const totalPaise = subtotalPaise + deliveryFeePaise;
-
-  const cashPaidPaise =
-    paymentMode === 'CASH'
-      ? totalPaise
-      : paymentMode === 'SPLIT'
-      ? rupeesInputToPaise(cashPaidInput)
-      : 0;
-  const upiPaidPaise =
-    paymentMode === 'UPI'
-      ? totalPaise
-      : paymentMode === 'SPLIT'
-      ? rupeesInputToPaise(upiPaidInput)
-      : 0;
-  const totalPaidPaise = cashPaidPaise + upiPaidPaise;
-  const isOverpaid = paymentMode === 'SPLIT' && totalPaidPaise > totalPaise;
-  const remainingDuePaise = Math.max(0, totalPaise - totalPaidPaise);
-
-  function addRateLine(prod: any, rate: any, qtyToAdd: number) {
-    if (!prod || !rate || !(qtyToAdd > 0)) return;
-    const key = `${prod.id}:${rate.id || rate.unitType}`;
-    setLines((prev) => {
-      const idx = prev.findIndex((l) => l.key === key);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = {
-          ...next[idx],
-          qty: Number((next[idx].qty + qtyToAdd).toFixed(3)),
-        };
-        return next;
-      }
-      return [
-        ...prev,
-        {
-          key,
-          productId: prod.id,
-          itemRateId: rate.id || null,
-          productName: prod.name,
-          sku: prod.sku,
-          unitType: rate.unitType,
-          isLoose: rate.isLoose,
-          conversionFactor: rate.conversionFactor,
-          unitPricePaise: rate.sellingPricePaise,
-          qty: qtyToAdd,
-        },
-      ];
-    });
-  }
-
-  function addLine() {
-    if (!selectedProduct || !activeRate) return;
-    const qty = Number.parseFloat(qtyInput) || 0;
-    if (!(qty > 0)) return;
-    addRateLine(selectedProduct, activeRate, qty);
-  }
-
-  function updateLineQty(key: string, nextQty: number) {
-    if (!(nextQty > 0)) {
-      setLines((prev) => prev.filter((l) => l.key !== key));
-      return;
-    }
-    setLines((prev) =>
-      prev.map((l) => (l.key === key ? { ...l, qty: Number(nextQty.toFixed(3)) } : l))
-    );
-  }
-
-  async function handleSubmit(forceFullDue = false) {
-    if (!context || !godownId || lines.length === 0) return;
-
-    if (!forceFullDue && isOverpaid) {
-      setError('Paid amount (Cash + UPI) cannot exceed Grand Total.');
-      return;
-    }
-
-    const payments: Array<{ paymentMode: 'CASH' | 'UPI'; amountPaise: number }> = [];
-    if (!forceFullDue) {
-      if (cashPaidPaise > 0) payments.push({ paymentMode: 'CASH', amountPaise: cashPaidPaise });
-      if (upiPaidPaise > 0) payments.push({ paymentMode: 'UPI', amountPaise: upiPaidPaise });
-    }
-
-    const invoicePayload: any = {
-      branchId: context.branch.id,
-      godownId,
-      orderType: 'ADMIN_ASSISTED',
-      deliveryFeePaise,
-      isTaxEnabled: false,
-      notes: notes.trim() || 'Admin-Assisted Order',
-      items: lines.map((l) => ({
-        productId: l.productId,
-        itemRateId: l.itemRateId,
-        qty: l.qty,
-        unitType: l.unitType,
-        isLoose: l.isLoose,
-        conversionFactor: l.conversionFactor,
-        unitPricePaise: l.unitPricePaise,
-      })),
-      payments,
-    };
-
-    if (customerMode === 'WALK_IN') {
-      const cleanName = walkInName.trim();
-      const cleanPhone = walkInPhone.replace(/\s+/g, '').trim();
-      if (!cleanName || cleanPhone.length < 10) {
-        setError('Enter a valid Customer / Shop Name and 10-digit Phone Number for walk-in orders.');
-        return;
-      }
-      invoicePayload.walkin_customer = {
-        name: cleanName,
-        phone: cleanPhone,
-        address: walkInAddress.trim() || undefined,
-      };
-      invoicePayload.notes = `Walk-in: ${cleanName} (${cleanPhone})${
-        walkInAddress.trim() ? ` · ${walkInAddress.trim()}` : ''
-      }`;
-    } else {
-      if (!customerId) {
-        setError('Select a customer before placing the order.');
-        return;
-      }
-      invoicePayload.customerId = customerId;
-    }
-
-    setSubmitting(true);
-    setError(null);
-    setToast(null);
-    try {
-      const res = await adminApi.createPosInvoice(token, invoicePayload);
-      setToast(
-        `Created Invoice ${res.invoice.invoice_number} · Paid ${formatRupees(
-          res.invoice.paid_amount_paise
-        )} · Due ${formatRupees(res.invoice.due_amount_paise)}`
-      );
-      setLines([]);
-      setNotes('');
-      setWalkInName('');
-      setWalkInPhone('');
-      setWalkInAddress('');
-      setPaymentMode('CASH');
-      setCashPaidInput('');
-      setUpiPaidInput('');
-      const refreshedCtx = await adminApi.getPosContext(token).catch(() => null);
-      if (refreshedCtx) {
-        setContext(refreshedCtx);
-        if (res.invoice?.customer_id) {
-          setCustomerId(res.invoice.customer_id);
-        }
-      }
-      onDataChanged?.();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create order');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  if (loading) return <div className="card" style={{ padding: 24 }}>Loading Admin-Assisted Ordering...</div>;
-
-  return (
-    <div className="card" style={{ padding: 20 }}>
-      <h2 style={{ margin: '0 0 4px' }}>Create Order for Customer (Admin-Assisted)</h2>
-      <p style={{ margin: '0 0 16px', fontSize: 12, opacity: 0.7 }}>
-        Places a locked ADMIN_ASSISTED invoice, deducts godown stock, and updates the customer due ledger.
-      </p>
-
-      {toast && <div className="pill pill-accepted" style={{ display: 'block', padding: '8px 12px', marginBottom: 12 }}>{toast}</div>}
-      {error && <div className="pill pill-rejected" style={{ display: 'block', padding: '8px 12px', marginBottom: 12 }}>{error}</div>}
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8, flexWrap: 'wrap' }}>
-            <label style={{ fontSize: 11, fontWeight: 700 }}>Customer</label>
-            <div style={{ display: 'flex', gap: 4 }}>
-              <button
-                type="button"
-                onClick={() => setCustomerMode('EXISTING')}
-                style={{
-                  padding: '3px 9px',
-                  borderRadius: 999,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: customerMode === 'EXISTING' ? '1px solid var(--pos-navy)' : '1px solid var(--pos-border)',
-                  background: customerMode === 'EXISTING' ? 'var(--pos-navy)' : 'var(--pos-surface)',
-                  color: customerMode === 'EXISTING' ? '#FFFFFF' : 'var(--pos-charcoal)',
-                }}
-              >
-                Existing Customer
-              </button>
-              <button
-                type="button"
-                onClick={() => setCustomerMode('WALK_IN')}
-                style={{
-                  padding: '3px 9px',
-                  borderRadius: 999,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: customerMode === 'WALK_IN' ? '1px solid var(--pos-navy)' : '1px solid var(--pos-border)',
-                  background: customerMode === 'WALK_IN' ? 'var(--pos-navy)' : 'var(--pos-surface)',
-                  color: customerMode === 'WALK_IN' ? '#FFFFFF' : 'var(--pos-charcoal)',
-                }}
-              >
-                + Walk-in / New
-              </button>
-            </div>
-          </div>
-
-          {customerMode === 'EXISTING' ? (
-            <>
-              <input className="input" style={{ width: '100%', marginBottom: 6 }} placeholder="Name or phone..." value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} />
-              <select className="input" style={{ width: '100%' }} value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                {filteredCustomers.map((c: any) => (
-                  <option key={c.id} value={c.id}>
-                    {c.shopName} ({c.phone})
-                  </option>
-                ))}
-              </select>
-              {selectedCustomer && (
-                <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <span className="pill badge-active">{selectedCustomer.customerType}</span>
-                  <span className="pill badge-due tabular">Due: {formatRupees(selectedCustomer.currentDuePaise)}</span>
-                </div>
-              )}
-            </>
-          ) : (
-            <div style={{ display: 'grid', gap: 6, background: 'var(--pos-bg)', padding: 10, borderRadius: 10, border: '1px solid var(--pos-border)' }}>
-              <input
-                className="input"
-                style={{ width: '100%' }}
-                placeholder="Customer / Shop Name *"
-                value={walkInName}
-                onChange={(e) => setWalkInName(e.target.value)}
-              />
-              <input
-                className="input"
-                style={{ width: '100%' }}
-                placeholder="Phone Number *"
-                value={walkInPhone}
-                onChange={(e) => setWalkInPhone(e.target.value)}
-              />
-              <input
-                className="input"
-                style={{ width: '100%' }}
-                placeholder="Address / Note (optional)"
-                value={walkInAddress}
-                onChange={(e) => setWalkInAddress(e.target.value)}
-              />
-            </div>
-          )}
-        </div>
-
-        <div>
-          <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>Fulfilling Godown</label>
-          <select className="input" style={{ width: '100%', marginBottom: 10 }} value={godownId} onChange={(e) => setGodownId(e.target.value)}>
-            {(context?.godowns || []).map((g: any) => (
-              <option key={g.id} value={g.id}>{g.name} ({g.code})</option>
-            ))}
-          </select>
-          <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>Unit/Weight Delivery Fee (₹)</label>
-          <input className="input" style={{ width: '100%' }} value={deliveryFeeInput} onChange={(e) => setDeliveryFeeInput(e.target.value)} />
-        </div>
-      </div>
-
-      {/* Visual Dynamic Product Picker */}
-      <div style={{ marginBottom: 14 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 10, flexWrap: 'wrap' }}>
-          <label style={{ fontSize: 11.5, fontWeight: 700 }}>
-            Select Products ({filteredProducts.length}) — Click a card to add 1 unit
-          </label>
-          <input
-            className="input"
-            style={{ width: '100%', maxWidth: 320 }}
-            placeholder="Filter products by SKU or name..."
-            value={productSearch}
-            onChange={(e) => setProductSearch(e.target.value)}
-          />
-        </div>
-
-        <div
-          className="pos-picker-grid"
-          style={{
-            maxHeight: 280,
-            overflowY: 'auto',
-            padding: 8,
-            border: '1px solid var(--pos-border)',
-            borderRadius: 10,
-            background: 'var(--pos-bg)',
-          }}
-        >
-          {filteredProducts.map((p: any) => {
-            const stock = p.stockByGodown?.[godownId] ?? 0;
-            const primaryRate = p.rates?.[0];
-            const isOut = stock <= 0 || !primaryRate;
-            const isLow = stock > 0 && stock <= 15;
-            const isSelected = selectedProductId === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                disabled={isOut}
-                onClick={() => {
-                  setSelectedProductId(p.id);
-                  setSelectedRateIdx(0);
-                  if (primaryRate && stock > 0) {
-                    addRateLine(p, primaryRate, 1);
-                  }
-                }}
-                className={`pos-sku-card ${isSelected ? 'pos-sku-card-selected' : ''}`}
-                style={{
-                  opacity: isOut ? 0.55 : 1,
-                  cursor: isOut ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <ProductPhoto name={p.name} sku={p.sku} height={64} borderRadius={7} />
-                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)' }}>{p.sku}</div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: 'var(--pos-charcoal)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    width: '100%',
-                  }}
-                  title={p.name}
-                >
-                  {p.name}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 4 }}>
-                  <span className="tabular" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--pos-navy)' }}>
-                    {primaryRate ? `${primaryRate.unitType} • ${formatRupees(primaryRate.sellingPricePaise)}` : 'No rate'}
-                  </span>
-                </div>
-                <div>
-                  <span
-                    className={`pill ${isOut ? 'badge-due' : isLow ? 'badge-preparing' : 'badge-active'}`}
-                    style={{ fontSize: 10, padding: '2px 7px' }}
-                  >
-                    {isOut ? 'Stock: 0' : isLow ? `Low: ${stock}` : `Stock: ${stock}`}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Dynamic Unit Selector + Qty Add Bar for Selected Product */}
-      {selectedProduct && (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1.3fr 1fr 0.6fr auto',
-            gap: 10,
-            alignItems: 'end',
-            marginBottom: 16,
-            padding: 12,
-            borderRadius: 10,
-            background: 'var(--pos-bg)',
-            border: '1px solid var(--pos-border)',
-          }}
-        >
-          <div>
-            <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--pos-muted)', marginBottom: 4 }}>SELECTED PRODUCT</div>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>{selectedProduct.name} ({selectedProduct.sku})</div>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>Unit Rate</label>
-            {(selectedProduct.rates || []).length <= 1 ? (
-              <div className="pill badge-packed" style={{ padding: '7px 12px', fontSize: 12 }}>
-                {activeRate ? `${activeRate.unitType} (${formatRupees(activeRate.sellingPricePaise)})` : 'No rate'}
-              </div>
-            ) : (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(selectedProduct.rates || []).map((r: any, idx: number) => (
-                  <button
-                    key={r.id || r.unitType}
-                    type="button"
-                    onClick={() => setSelectedRateIdx(idx)}
-                    style={{
-                      padding: '5px 10px',
-                      borderRadius: 999,
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      border: selectedRateIdx === idx ? '1px solid var(--pos-navy)' : '1px solid var(--pos-border)',
-                      background: selectedRateIdx === idx ? 'var(--pos-navy)' : 'var(--pos-surface)',
-                      color: selectedRateIdx === idx ? '#FFFFFF' : 'var(--pos-charcoal)',
-                    }}
-                  >
-                    {r.unitType} · {formatRupees(r.sellingPricePaise)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>Qty</label>
-            <input
-              className="input"
-              style={{ width: '100%' }}
-              type="number"
-              step={activeRate?.isLoose ? '0.1' : '1'}
-              value={qtyInput}
-              onChange={(e) => setQtyInput(e.target.value)}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={(selectedProduct.stockByGodown?.[godownId] ?? 0) <= 0 || !activeRate}
-            onClick={addLine}
-          >
-            + Add
-          </button>
-        </div>
-      )}
-
-      <div
-        style={{
-          border: '1px solid var(--pos-border)',
-          borderRadius: 10,
-          overflow: 'hidden',
-          marginBottom: 16,
-          background: 'var(--pos-bg)',
-        }}
-      >
-        {lines.length === 0 ? (
-          <div style={{ padding: '22px 16px', textAlign: 'center', color: 'var(--pos-muted)', fontSize: 12.5 }}>
-            No items added yet. Click any in-stock product card above to add it to the order.
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th>Unit</th>
-                  <th>Qty</th>
-                  <th style={{ textAlign: 'right' }}>Rate</th>
-                  <th style={{ textAlign: 'right' }}>Line Total</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((l) => (
-                  <tr key={l.key} style={{ background: 'var(--pos-surface)' }}>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <ProductPhoto name={l.productName} sku={l.sku} width={28} height={28} borderRadius={6} />
-                        <div>
-                          <div style={{ fontWeight: 600 }}>{l.productName}</div>
-                          <div style={{ fontSize: 10.5, color: 'var(--pos-muted)' }}>{l.sku}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td>{l.unitType}</td>
-                    <td>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          style={{ padding: '3px 6px' }}
-                          onClick={() => updateLineQty(l.key, l.qty - (l.isLoose ? 0.5 : 1))}
-                        >
-                          <Minus size={11} />
-                        </button>
-                        <span className="num-col" style={{ minWidth: 26, textAlign: 'center' }}>{l.qty}</span>
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          style={{ padding: '3px 6px' }}
-                          onClick={() => updateLineQty(l.key, l.qty + (l.isLoose ? 0.5 : 1))}
-                        >
-                          <Plus size={11} />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="num-col" style={{ textAlign: 'right' }}>{formatRupees(l.unitPricePaise)}</td>
-                    <td className="num-col" style={{ textAlign: 'right', fontWeight: 700 }}>{formatRupees(Math.round(l.qty * l.unitPricePaise))}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button type="button" className="btn btn-outline" style={{ padding: '4px 8px' }} onClick={() => setLines((p) => p.filter((x) => x.key !== l.key))}>
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(280px, 1.3fr) minmax(260px, 1fr)',
-          gap: 18,
-          alignItems: 'start',
-          paddingTop: 14,
-          borderTop: '1px solid var(--pos-border)',
-        }}
-      >
-        {/* Payment Mode Selector */}
-        <div
-          style={{
-            background: 'var(--pos-bg)',
-            border: '1px solid var(--pos-border)',
-            borderRadius: 10,
-            padding: 12,
-            display: 'grid',
-            gap: 10,
-          }}
-        >
-          <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--pos-navy)' }}>
-            Payment Mode
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {(
-              [
-                { id: 'CASH', label: 'Cash' },
-                { id: 'UPI', label: 'UPI' },
-                { id: 'SPLIT', label: 'Split / Partial' },
-                { id: 'FULL_DUE', label: 'Full Due' },
-              ] as const
-            ).map((opt) => {
-              const active = paymentMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setPaymentMode(opt.id)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 999,
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    border: active ? '1px solid var(--pos-navy)' : '1px solid var(--pos-border)',
-                    background: active ? 'var(--pos-navy)' : 'var(--pos-surface)',
-                    color: active ? '#FFFFFF' : 'var(--pos-charcoal)',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {paymentMode === 'SPLIT' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
-                  Cash Paid (₹)
-                </label>
-                <input
-                  className="input tabular"
-                  style={{ width: '100%' }}
-                  placeholder="0.00"
-                  value={cashPaidInput}
-                  onChange={(e) => setCashPaidInput(e.target.value)}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
-                  UPI Paid (₹)
-                </label>
-                <input
-                  className="input tabular"
-                  style={{ width: '100%' }}
-                  placeholder="0.00"
-                  value={upiPaidInput}
-                  onChange={(e) => setUpiPaidInput(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
-
-          {isOverpaid && (
-            <div className="pill badge-due" style={{ fontSize: 11 }}>
-              Cash + UPI ({formatRupees(totalPaidPaise)}) exceeds Grand Total ({formatRupees(totalPaise)}).
-            </div>
-          )}
-        </div>
-
-        {/* Summary & Dual Actions */}
-        <div style={{ display: 'grid', gap: 12 }}>
-          <div
-            className="tabular"
-            style={{
-              display: 'grid',
-              gap: 4,
-              fontSize: 12.5,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--pos-muted)' }}>Subtotal</span>
-              <span>{formatRupees(subtotalPaise)}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--pos-muted)' }}>Delivery Fee</span>
-              <span>{formatRupees(deliveryFeePaise)}</span>
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: 15,
-                fontWeight: 800,
-                color: 'var(--pos-charcoal)',
-                paddingTop: 6,
-                borderTop: '1px dashed var(--pos-border)',
-              }}
-            >
-              <span>Grand Total</span>
-              <span>{formatRupees(totalPaise)}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
-              <span style={{ color: 'var(--pos-muted)' }}>Due Preview</span>
-              {remainingDuePaise === 0 ? (
-                <span className="pill badge-active">Paid in Full • ₹0.00 Due</span>
-              ) : (
-                <span className="pill badge-due">Adding to Due: {formatRupees(remainingDuePaise)}</span>
-              )}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-outline"
-              disabled={submitting || lines.length === 0}
-              style={{
-                borderColor: 'var(--pos-due)',
-                color: 'var(--pos-due)',
-                opacity: submitting || lines.length === 0 ? 0.55 : 1,
-                cursor: submitting || lines.length === 0 ? 'not-allowed' : 'pointer',
-                padding: '10px 16px',
-              }}
-              onClick={() => void handleSubmit(true)}
-            >
-              Place as Due
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={submitting || lines.length === 0 || isOverpaid}
-              style={{
-                opacity: submitting || lines.length === 0 || isOverpaid ? 0.55 : 1,
-                cursor: submitting || lines.length === 0 || isOverpaid ? 'not-allowed' : 'pointer',
-                padding: '10px 18px',
-              }}
-              onClick={() => void handleSubmit(false)}
-            >
-              {submitting ? 'Submitting...' : 'Confirm & Place Order'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+export { AdminAssistedOrderPage } from './AdminAssistedOrderPage';

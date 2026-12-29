@@ -56,7 +56,11 @@ export function createApp() {
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof AppError) {
-      res.status(err.statusCode).json({ error: err.message });
+      res.status(err.statusCode).json({
+        error: err.message,
+        ...(err.code ? { code: err.code } : {}),
+        ...(err.details ? err.details : {}),
+      });
       return;
     }
     if (err instanceof ZodError) {

@@ -48,6 +48,10 @@ function assertActorInvoiceAccess(
 
 export type CreateInvoiceInput = Omit<CreateInvoicePayload, 'customerId'> & {
   customerId?: string;
+  fulfillmentType?: 'DELIVERY' | 'PICKUP';
+  deliveryNote?: string | null;
+  idempotencyKey?: string | null;
+  confirmCreditOverride?: boolean;
   walkin_customer?: {
     name: string;
     phone: string;
@@ -72,6 +76,19 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
     throw new AppError(403, 'Access denied: cannot create invoice for another godown');
   }
 
+  if (payload.idempotencyKey?.trim()) {
+    const existingByKey = db
+      .prepare('SELECT id FROM invoices WHERE idempotency_key = ?')
+      .get(payload.idempotencyKey.trim()) as { id: string } | undefined;
+    if (existingByKey) {
+      return getInvoiceById(existingByKey.id, actor);
+    }
+  }
+
+  if (payload.deliveryFeePaise != null && (!Number.isFinite(payload.deliveryFeePaise) || payload.deliveryFeePaise < 0)) {
+    throw new AppError(422, 'Delivery charge cannot be negative');
+  }
+
   if (!payload.items || payload.items.length === 0) {
     throw new AppError(400, 'Invoice must include at least one item');
   }
@@ -89,13 +106,45 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       | undefined;
     if (!godown) throw new AppError(404, 'Godown not found');
 
-    let customer: { id: string; name: string; current_due_paise: number } | undefined;
+    let customer: {
+      id: string;
+      name: string;
+      current_due_paise: number;
+      credit_limit_paise: number;
+    } | undefined;
 
     if (payload.customerId) {
-      customer = db
-        .prepare('SELECT id, name, current_due_paise FROM users WHERE id = ?')
-        .get(payload.customerId) as { id: string; name: string; current_due_paise: number } | undefined;
-      if (!customer) throw new AppError(404, 'Customer not found');
+      const custRow = db
+        .prepare(`
+          SELECT u.id, u.name, u.current_due_paise, u.credit_limit_paise,
+                 COALESCE(c.default_location_id, u.location_id) as owner_godown_id
+          FROM users u
+          LEFT JOIN customers c ON c.user_id = u.id
+          WHERE u.id = ? AND u.role = 'CUSTOMER'
+        `)
+        .get(payload.customerId) as
+        | {
+            id: string;
+            name: string;
+            current_due_paise: number;
+            credit_limit_paise: number;
+            owner_godown_id: string | null;
+          }
+        | undefined;
+      if (!custRow) throw new AppError(404, 'Customer not found');
+      if (
+        (actor.role === 'LOCATION_ADMIN' || actor.role === 'STAFF') &&
+        custRow.owner_godown_id &&
+        custRow.owner_godown_id !== payload.godownId
+      ) {
+        throw new AppError(403, 'Access denied: customer belongs to another godown');
+      }
+      customer = {
+        id: custRow.id,
+        name: custRow.name,
+        current_due_paise: custRow.current_due_paise ?? 0,
+        credit_limit_paise: custRow.credit_limit_paise ?? 0,
+      };
     } else if (payload.walkin_customer) {
       const walkinName = payload.walkin_customer.name.trim();
       const normalizedPhone = payload.walkin_customer.phone.replace(/\s+/g, '').trim();
@@ -130,6 +179,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
           id: existing.id,
           name: existing.name || walkinName,
           current_due_paise: existing.current_due_paise ?? 0,
+          credit_limit_paise: 0,
         };
       } else {
         const newUserId = uuidv4();
@@ -163,7 +213,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
           details: { name: walkinName, phone: normalizedPhone },
         });
 
-        customer = { id: newUserId, name: walkinName, current_due_paise: 0 };
+        customer = { id: newUserId, name: walkinName, current_due_paise: 0, credit_limit_paise: 0 };
       }
     } else {
       throw new AppError(400, 'Either customerId or walkin_customer is required');
@@ -172,8 +222,12 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
     const resolvedCustomerId = customer.id;
 
     const previousDuePaise = customer.current_due_paise ?? 0;
+    const creditLimitPaise = customer.credit_limit_paise ?? 0;
     const isTaxEnabled = payload.isTaxEnabled ? 1 : 0;
-    const deliveryFeePaise = Math.max(0, Math.round(payload.deliveryFeePaise ?? 0));
+    const fulfillmentType = payload.fulfillmentType === 'PICKUP' ? 'PICKUP' : 'DELIVERY';
+    const deliveryFeePaise =
+      fulfillmentType === 'PICKUP' ? 0 : Math.max(0, Math.round(payload.deliveryFeePaise ?? 0));
+    const deliveryNote = fulfillmentType === 'PICKUP' ? null : (payload.deliveryNote?.trim() || null);
 
     let subtotalPaise = 0;
     let totalTaxPaise = 0;
@@ -261,7 +315,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       }
       if (inv.available_qty < qtyInBaseUnit) {
         throw new AppError(
-          400,
+          409,
           `Insufficient stock for ${product.name} (${product.sku}). Available: ${inv.available_qty}, requested: ${qtyInBaseUnit}`
         );
       }
@@ -323,16 +377,35 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
     }
 
     const dueAmountPaise = totalAmountPaise - paidAmountPaise;
+    if (
+      dueAmountPaise > 0 &&
+      creditLimitPaise > 0 &&
+      previousDuePaise + dueAmountPaise > creditLimitPaise &&
+      !payload.confirmCreditOverride
+    ) {
+      throw new AppError(
+        409,
+        `Order due exceeds customer credit limit (${Math.round(creditLimitPaise / 100).toLocaleString('en-IN')})`,
+        'CREDIT_LIMIT_EXCEEDED',
+        {
+          currentDuePaise: previousDuePaise,
+          creditLimitPaise,
+          projectedDuePaise: previousDuePaise + dueAmountPaise,
+        }
+      );
+    }
+
     const invoiceId = uuidv4();
     const invoiceNumber = generateInvoiceNumber();
 
     db.prepare(`
       INSERT INTO invoices (
         id, invoice_number, branch_id, godown_id, customer_id, created_by, booking_id,
-        order_type, subtotal_paise, delivery_fee_paise, is_tax_enabled, tax_amount_paise,
+        order_type, fulfillment_type, delivery_note, idempotency_key,
+        subtotal_paise, delivery_fee_paise, is_tax_enabled, tax_amount_paise,
         total_amount_paise, previous_due_paise, paid_amount_paise, due_amount_paise,
         is_locked, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     `).run(
       invoiceId,
       invoiceNumber,
@@ -342,6 +415,9 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       actor.id,
       payload.bookingId ?? null,
       payload.orderType,
+      fulfillmentType,
+      deliveryNote,
+      payload.idempotencyKey?.trim() || null,
       subtotalPaise,
       deliveryFeePaise,
       isTaxEnabled,
@@ -785,8 +861,10 @@ export function getPosContext(actor: AuthenticatedUser) {
     };
   }
 
+  const isHubScoped = (actor.role === 'STAFF' || actor.role === 'LOCATION_ADMIN') && Boolean(actor.locationId);
+
   let godowns: any[] = [];
-  if (actor.role === 'STAFF' && actor.locationId) {
+  if (isHubScoped && actor.locationId) {
     godowns = db
       .prepare('SELECT * FROM locations WHERE id = ? AND is_active = 1')
       .all(actor.locationId) as any[];
@@ -852,7 +930,7 @@ export function getPosContext(actor: AuthenticatedUser) {
   }
 
   const invRows =
-    actor.role === 'STAFF' && actor.locationId
+    isHubScoped && actor.locationId
       ? (db.prepare('SELECT location_id, product_id, available_qty FROM inventory WHERE location_id = ?').all(actor.locationId) as any[])
       : (db.prepare('SELECT location_id, product_id, available_qty FROM inventory').all() as any[]);
   const stockMap = new Map<string, Record<string, number>>();
@@ -863,10 +941,11 @@ export function getPosContext(actor: AuthenticatedUser) {
   }
 
   const custSql =
-    actor.role === 'STAFF' && actor.locationId
+    isHubScoped && actor.locationId
       ? `
       SELECT u.id, u.name, u.phone, u.customer_type, u.credit_limit_paise, u.current_due_paise,
-             c.customer_code, c.shop_name, c.owner_name, c.gstin, COALESCE(c.account_type, 'REGULAR_B2B') as account_type
+             c.customer_code, c.shop_name, c.owner_name, c.gstin, COALESCE(c.account_type, 'REGULAR_B2B') as account_type,
+             COALESCE(c.default_location_id, u.location_id) as default_location_id
       FROM users u
       LEFT JOIN customers c ON c.user_id = u.id
       WHERE u.role = 'CUSTOMER' AND u.is_active = 1 AND COALESCE(c.is_archived, 0) = 0
@@ -875,14 +954,15 @@ export function getPosContext(actor: AuthenticatedUser) {
     `
       : `
       SELECT u.id, u.name, u.phone, u.customer_type, u.credit_limit_paise, u.current_due_paise,
-             c.customer_code, c.shop_name, c.owner_name, c.gstin, COALESCE(c.account_type, 'REGULAR_B2B') as account_type
+             c.customer_code, c.shop_name, c.owner_name, c.gstin, COALESCE(c.account_type, 'REGULAR_B2B') as account_type,
+             COALESCE(c.default_location_id, u.location_id) as default_location_id
       FROM users u
       LEFT JOIN customers c ON c.user_id = u.id
       WHERE u.role = 'CUSTOMER' AND u.is_active = 1 AND COALESCE(c.is_archived, 0) = 0
       ORDER BY u.name ASC
     `;
   const customers = (
-    actor.role === 'STAFF' && actor.locationId
+    isHubScoped && actor.locationId
       ? db.prepare(custSql).all(actor.locationId)
       : db.prepare(custSql).all()
   ) as any[];
@@ -935,6 +1015,7 @@ export function getPosContext(actor: AuthenticatedUser) {
       gstin: c.gstin ?? null,
       accountType: c.account_type || 'REGULAR_B2B',
       customerType: c.customer_type || 'DAILY',
+      defaultLocationId: c.default_location_id ?? null,
       creditLimitPaise: c.credit_limit_paise ?? 0,
       currentDuePaise: c.current_due_paise ?? 0,
     })),

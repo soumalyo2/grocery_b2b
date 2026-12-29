@@ -38,7 +38,11 @@ const createInvoiceSchema = z
       .optional(),
     bookingId: z.string().nullable().optional(),
     orderType: z.enum(['WALK_IN', 'DELIVERY', 'ADMIN_ASSISTED']),
-    deliveryFeePaise: z.number().int().min(0).optional(),
+    fulfillmentType: z.enum(['DELIVERY', 'PICKUP']).optional(),
+    deliveryFeePaise: z.number().int().optional(),
+    deliveryNote: z.string().max(300).nullable().optional(),
+    idempotencyKey: z.string().max(120).nullable().optional(),
+    confirmCreditOverride: z.boolean().optional(),
     isTaxEnabled: z.boolean().optional(),
     notes: z.string().max(1000).nullable().optional(),
     items: z

@@ -443,8 +443,10 @@ export default function App() {
               <AdminAssistedOrderPage
                 token={token}
                 locationId={location?.id || user?.locationId}
+                userRole={user?.role}
                 initialCustomerId={preselectedCustomerId}
                 onDataChanged={() => loadDashboard(token)}
+                onNavigateBookings={() => setTab('bookings')}
               />
             )}
             {tab === 'invoices' && (
