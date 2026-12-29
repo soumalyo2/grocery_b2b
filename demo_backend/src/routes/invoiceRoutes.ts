@@ -18,6 +18,7 @@ import {
   getPosContext,
   listInvoices,
   processItemReturn,
+  updateInvoiceDispatch,
 } from '../services/invoiceService';
 import { updateCustomerBillingCycle } from '../services/posMasterService';
 
@@ -247,6 +248,37 @@ const handleLockedMutation = [
 invoiceRouter.put('/:id', ...handleLockedMutation);
 invoiceRouter.patch('/:id', ...handleLockedMutation);
 invoiceRouter.delete('/:id', ...handleLockedMutation);
+
+invoiceRouter.patch(
+  '/:id/dispatch',
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF', 'GODOWN_STAFF'),
+  (req, res, next) => {
+    try {
+      const invoiceId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const parsed = z
+        .object({
+          ewayBillNo: z.string().trim().max(40).nullable().optional(),
+          transportMode: z.string().trim().max(40).nullable().optional(),
+          supplyType: z.string().trim().max(40).nullable().optional(),
+          transactionType: z.string().trim().max(40).nullable().optional(),
+          approxDistanceKm: z.number().int().nonnegative().nullable().optional(),
+          ewayGeneratedAt: z.string().trim().max(60).nullable().optional(),
+          ewayValidUpto: z.string().trim().max(60).nullable().optional(),
+          transporterId: z.string().trim().max(60).nullable().optional(),
+          transporterName: z.string().trim().max(120).nullable().optional(),
+          transportDocNo: z.string().trim().max(60).nullable().optional(),
+          transportDocDate: z.string().trim().max(40).nullable().optional(),
+          vehicleNo: z.string().trim().max(40).nullable().optional(),
+          cewbNo: z.string().trim().max(40).nullable().optional(),
+        })
+        .parse(req.body);
+      const invoice = updateInvoiceDispatch(invoiceId, parsed, req.user!);
+      res.json({ invoice });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 invoiceRouter.post(
   '/:id/payments',

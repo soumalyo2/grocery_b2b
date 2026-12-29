@@ -1,4 +1,5 @@
 import type { OperationalInvoiceDto } from '../types';
+import { mapBookingBillToEway, openEwayPrintWindow } from './ewayInvoiceHtml';
 
 function escapeHtml(value: string | null | undefined): string {
   if (!value) return '';
@@ -389,7 +390,7 @@ function openPrintWindow(html: string): void {
 }
 
 export function printOperationalBill(invoice: OperationalInvoiceDto): void {
-  openPrintWindow(buildPrintHtml(invoice));
+  openEwayPrintWindow(mapBookingBillToEway(invoice));
 }
 
 export function printPickTicketKot(invoice: OperationalInvoiceDto): void {
