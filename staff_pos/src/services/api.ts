@@ -104,6 +104,8 @@ export interface InvoiceRecord {
   customer_name?: string;
   customer_phone?: string;
   order_type: 'WALK_IN' | 'DELIVERY' | 'ADMIN_ASSISTED';
+  fulfillment_type?: 'WALK_IN' | 'DELIVERY' | 'PICKUP';
+  delivery_note?: string | null;
   subtotal_paise: number;
   delivery_fee_paise: number;
   is_tax_enabled: number;
@@ -155,7 +157,13 @@ export const staffAuthApi = {
 export const staffPosApi = {
   getContext: (token: string) =>
     request<PosContextResponse>('/api/v1/invoices/pos-context', {}, token),
-  createInvoice: (token: string, payload: CreateInvoicePayload) =>
+  createInvoice: (
+    token: string,
+    payload: CreateInvoicePayload & {
+      fulfillmentType?: 'WALK_IN' | 'DELIVERY' | 'PICKUP';
+      deliveryNote?: string | null;
+    }
+  ) =>
     request<{ invoice: InvoiceRecord }>(
       '/api/v1/invoices',
       { method: 'POST', body: JSON.stringify(payload) },

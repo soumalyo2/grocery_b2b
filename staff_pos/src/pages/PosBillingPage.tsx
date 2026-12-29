@@ -7,6 +7,8 @@ import {
   Printer,
   Search,
   ShoppingCart,
+  Store,
+  Truck,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -88,8 +90,12 @@ export function PosBillingPage({
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
 
-  // Bill lines & Split Payments
+  // Bill lines, Fulfillment & Split Payments
   const [lines, setLines] = useState<BillCartLine[]>([]);
+  const [fulfillmentType, setFulfillmentType] = useState<'WALK_IN' | 'DELIVERY'>('WALK_IN');
+  const [deliveryFeeInput, setDeliveryFeeInput] = useState('0');
+  const [lastDeliveryInput, setLastDeliveryInput] = useState('0');
+  const [deliveryNote, setDeliveryNote] = useState('');
   const [cashInput, setCashInput] = useState('');
   const [upiInput, setUpiInput] = useState('');
   const [upiRef, setUpiRef] = useState('');
@@ -180,11 +186,22 @@ export function PosBillingPage({
     [lines]
   );
 
-  const billTotalPaise = subtotalPaise;
+  const deliveryFeeInvalid =
+    fulfillmentType === 'DELIVERY' &&
+    deliveryFeeInput.trim() !== '' &&
+    (Number.isNaN(Number(deliveryFeeInput)) || Number(deliveryFeeInput) < 0);
+
+  const effectiveDeliveryFeePaise =
+    fulfillmentType === 'WALK_IN' || deliveryFeeInvalid
+      ? 0
+      : rupeesInputToPaise(deliveryFeeInput || '0');
+
+  const billTotalPaise = subtotalPaise + effectiveDeliveryFeePaise;
 
   const cashPaise = rupeesInputToPaise(cashInput);
   const upiPaise = rupeesInputToPaise(upiInput);
   const paidNowPaise = cashPaise + upiPaise;
+  const isOverpaid = paidNowPaise > billTotalPaise;
   const remainingDuePaise = Math.max(0, billTotalPaise - paidNowPaise);
   const previousDuePaise = selectedCustomer?.currentDuePaise ?? 0;
   const updatedTotalDuePaise = previousDuePaise + remainingDuePaise;
@@ -309,6 +326,10 @@ export function PosBillingPage({
       setError('Add at least one product to the bill');
       return;
     }
+    if (deliveryFeeInvalid) {
+      setError('Delivery Charge cannot be negative');
+      return;
+    }
     if (paidNowPaise > billTotalPaise) {
       setError('Paid Now (Cash + UPI) cannot exceed Current Bill Total');
       return;
@@ -331,8 +352,10 @@ export function PosBillingPage({
         branchId: context.branch.id,
         godownId: selectedGodownId,
         customerId: selectedCustomerId,
-        orderType: 'WALK_IN',
-        deliveryFeePaise: 0,
+        orderType: fulfillmentType === 'DELIVERY' ? 'DELIVERY' : 'WALK_IN',
+        fulfillmentType,
+        deliveryFeePaise: effectiveDeliveryFeePaise,
+        deliveryNote: fulfillmentType === 'DELIVERY' ? deliveryNote.trim() || null : null,
         isTaxEnabled: false,
         notes: notes.trim() || null,
         items: lines.map((l) => ({
@@ -349,6 +372,10 @@ export function PosBillingPage({
 
       setFinalizedInvoice(res.invoice);
       setLines([]);
+      setFulfillmentType('WALK_IN');
+      setDeliveryFeeInput('0');
+      setLastDeliveryInput('0');
+      setDeliveryNote('');
       setCashInput('');
       setUpiInput('');
       setUpiRef('');
@@ -644,7 +671,9 @@ export function PosBillingPage({
               <ShoppingCart size={16} color="var(--pos-navy)" />
               Active Counter Bill
             </div>
-            <span className="pill pill-accent">Walk-In Counter</span>
+            <span className={`pill ${fulfillmentType === 'DELIVERY' ? 'pill-ochre' : 'pill-accent'}`}>
+              {fulfillmentType === 'DELIVERY' ? 'Delivery' : 'Walk-In Counter'}
+            </span>
           </div>
 
           {/* Customer Selector + Previous Due */}
@@ -826,6 +855,110 @@ export function PosBillingPage({
             )}
           </div>
 
+          {/* Fulfillment Toggle & Conditional Delivery Charge */}
+          <div
+            style={{
+              background: 'var(--bg-inset)',
+              borderRadius: 12,
+              padding: 12,
+              marginBottom: 12,
+              border: '1px solid var(--pos-border)',
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>Fulfillment</span>
+              <div style={{ display: 'inline-flex', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (fulfillmentType === 'DELIVERY') setLastDeliveryInput(deliveryFeeInput);
+                    setFulfillmentType('WALK_IN');
+                    setDeliveryFeeInput('0');
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '5px 11px',
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: fulfillmentType === 'WALK_IN' ? '1px solid var(--pos-navy)' : '1px solid var(--pos-border)',
+                    background: fulfillmentType === 'WALK_IN' ? 'var(--pos-navy)' : 'var(--pos-surface)',
+                    color: fulfillmentType === 'WALK_IN' ? '#FFFFFF' : 'var(--pos-charcoal)',
+                  }}
+                >
+                  <Store size={12} /> Walk-In (₹0)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFulfillmentType('DELIVERY');
+                    setDeliveryFeeInput(lastDeliveryInput || '0');
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '5px 11px',
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: fulfillmentType === 'DELIVERY' ? '1px solid var(--pos-navy)' : '1px solid var(--pos-border)',
+                    background: fulfillmentType === 'DELIVERY' ? 'var(--pos-navy)' : 'var(--pos-surface)',
+                    color: fulfillmentType === 'DELIVERY' ? '#FFFFFF' : 'var(--pos-charcoal)',
+                  }}
+                >
+                  <Truck size={12} /> Delivery
+                </button>
+              </div>
+            </div>
+
+            {fulfillmentType === 'DELIVERY' && (
+              <div style={{ display: 'grid', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+                  <div style={{ flex: 1 }}>
+                    <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, marginBottom: 3 }}>
+                      Delivery Charge (₹)
+                    </label>
+                    <input
+                      className="input tabular"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={deliveryFeeInput}
+                      onChange={(e) => setDeliveryFeeInput(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '7px 11px', fontSize: 11 }}
+                    onClick={() => setDeliveryFeeInput('0')}
+                  >
+                    Free (₹0)
+                  </button>
+                </div>
+                {deliveryFeeInvalid && (
+                  <div style={{ fontSize: 11, color: 'var(--pos-due)', fontWeight: 700 }}>
+                    Delivery Charge must be ₹0.00 or higher.
+                  </div>
+                )}
+                <input
+                  className="input"
+                  placeholder="Delivery note (e.g., Tempo hire, Local auto, Waived)..."
+                  value={deliveryNote}
+                  onChange={(e) => setDeliveryNote(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+
           {/* Totals */}
           <div
             style={{
@@ -843,6 +976,12 @@ export function PosBillingPage({
               <span>Subtotal</span>
               <span>{formatPaise(subtotalPaise)}</span>
             </div>
+            {fulfillmentType === 'DELIVERY' && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Delivery Charge</span>
+                <span>{effectiveDeliveryFeePaise === 0 ? 'Free (₹0.00)' : formatPaise(effectiveDeliveryFeePaise)}</span>
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--pos-muted)' }}>
               <span>GST / Tax</span>
               <span>Not enabled</span>
@@ -922,6 +1061,11 @@ export function PosBillingPage({
                 />
               </div>
             </div>
+            {isOverpaid && (
+              <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--pos-due)', fontWeight: 700 }}>
+                Paid Now (Cash + UPI) exceeds Current Bill Total ({formatPaise(billTotalPaise)}). Adjust payment before finalizing.
+              </div>
+            )}
           </div>
 
           <input
@@ -1107,6 +1251,22 @@ export function PosBillingPage({
             className="modal-section-card tabular"
             style={{ display: 'grid', gap: 8 }}
           >
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Fulfillment</span>
+              <strong>{finalizedInvoice.fulfillment_type === 'DELIVERY' ? 'Delivery' : 'Walk-In'}</strong>
+            </div>
+            {(finalizedInvoice.fulfillment_type === 'DELIVERY' || finalizedInvoice.delivery_fee_paise > 0) && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>
+                  Delivery Charge{finalizedInvoice.delivery_note ? ` (${finalizedInvoice.delivery_note})` : ''}
+                </span>
+                <strong>
+                  {finalizedInvoice.delivery_fee_paise > 0
+                    ? formatPaise(finalizedInvoice.delivery_fee_paise)
+                    : 'Free (₹0.00)'}
+                </strong>
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>Bill Total</span>
               <strong>{formatPaise(finalizedInvoice.total_amount_paise)}</strong>
