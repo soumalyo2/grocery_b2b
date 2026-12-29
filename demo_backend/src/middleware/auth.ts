@@ -10,7 +10,12 @@ export interface AuthenticatedUser {
   phone: string;
   role: UserRole;
   locationId: string | null;
+  locationCode?: string | null;
+  locationName?: string | null;
   branchId: string | null;
+  staffCode?: string | null;
+  sessionVersion?: number;
+  mustChangePassword?: boolean;
   canBillPos: boolean;
   canCollectDue: boolean;
   canReceiveTrucks: boolean;
@@ -29,6 +34,7 @@ interface JwtPayload {
   sub: string;
   role: UserRole;
   jti: string;
+  sv?: number;
 }
 
 export function authenticate(req: Request, res: Response, next: NextFunction): void {
@@ -56,7 +62,16 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
 
     const user = db
       .prepare(
-        'SELECT id, name, phone, role, location_id, branch_id, is_active, COALESCE(can_bill_pos, 1) as can_bill_pos, COALESCE(can_collect_due, 1) as can_collect_due, COALESCE(can_receive_trucks, 0) as can_receive_trucks FROM users WHERE id = ?'
+        `SELECT u.id, u.name, u.phone, u.role, u.location_id, u.branch_id, u.is_active,
+                u.staff_code, COALESCE(u.session_version, 1) as session_version,
+                COALESCE(u.must_change_password, 0) as must_change_password,
+                l.code as location_code, l.name as location_name,
+                COALESCE(u.can_bill_pos, 1) as can_bill_pos,
+                COALESCE(u.can_collect_due, 1) as can_collect_due,
+                COALESCE(u.can_receive_trucks, 0) as can_receive_trucks
+         FROM users u
+         LEFT JOIN locations l ON u.location_id = l.id
+         WHERE u.id = ?`
       )
       .get(decoded.sub) as
       | {
@@ -67,6 +82,11 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
           location_id: string | null;
           branch_id: string | null;
           is_active: number;
+          staff_code: string | null;
+          session_version: number;
+          must_change_password: number;
+          location_code: string | null;
+          location_name: string | null;
           can_bill_pos: number;
           can_collect_due: number;
           can_receive_trucks: number;
@@ -78,13 +98,23 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
       return;
     }
 
+    if (typeof decoded.sv === 'number' && decoded.sv !== user.session_version) {
+      res.status(401).json({ error: 'Session expired or revoked' });
+      return;
+    }
+
     req.user = {
       id: user.id,
       name: user.name,
       phone: user.phone,
       role: user.role,
       locationId: user.location_id,
+      locationCode: user.location_code,
+      locationName: user.location_name,
       branchId: user.branch_id,
+      staffCode: user.staff_code,
+      sessionVersion: user.session_version,
+      mustChangePassword: user.must_change_password === 1,
       canBillPos: user.can_bill_pos === 1,
       canCollectDue: user.can_collect_due === 1,
       canReceiveTrucks: user.can_receive_trucks === 1,

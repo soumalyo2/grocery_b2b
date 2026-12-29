@@ -50,6 +50,7 @@ interface PosBillingPageProps {
   onChangeGodownId?: (godownId: string) => void;
   refreshSignal?: number;
   onBillFinalized?: () => void;
+  onCartDirtyChange?: (dirty: boolean) => void;
 }
 
 interface BillCartLine {
@@ -73,6 +74,7 @@ export function PosBillingPage({
   onChangeGodownId,
   refreshSignal,
   onBillFinalized,
+  onCartDirtyChange,
 }: PosBillingPageProps) {
   const [context, setContext] = useState<PosContextResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,6 +148,10 @@ export function PosBillingPage({
   useEffect(() => {
     void loadContext();
   }, [token, refreshSignal]);
+
+  useEffect(() => {
+    onCartDirtyChange?.(lines.length > 0);
+  }, [lines.length, onCartDirtyChange]);
 
   const categoryNameById = useMemo(() => {
     const map = new Map<string, string>();

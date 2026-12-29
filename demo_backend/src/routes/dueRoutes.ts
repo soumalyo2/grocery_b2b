@@ -11,7 +11,7 @@ import {
 
 export const dueRouter = Router();
 
-dueRouter.use(authenticate, requireRole('STAFF', 'LOCATION_ADMIN', 'SUPER_ADMIN'));
+dueRouter.use(authenticate, requireRole('STAFF', 'GODOWN_STAFF', 'LOCATION_ADMIN', 'SUPER_ADMIN'));
 
 function resolveGodown(req: any, res: any): string | null {
   const requested =

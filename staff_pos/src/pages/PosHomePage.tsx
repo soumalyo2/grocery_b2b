@@ -33,8 +33,8 @@ export function PosHomePage({
 }) {
   const [previewInvoice, setPreviewInvoice] = useState<any | null>(null);
 
-  const canBill = user.canBillPos !== false && user.role !== 'GODOWN_STAFF';
-  const canCollect = user.canCollectDue !== false && user.role !== 'GODOWN_STAFF';
+  const canBill = user.canBillPos !== false;
+  const canCollect = user.canCollectDue !== false;
   const canReceive = Boolean(user.canReceiveTrucks) || user.role === 'GODOWN_STAFF' || user.role === 'SUPER_ADMIN' || user.role === 'LOCATION_ADMIN';
 
   const openReprint = async (billId: string) => {

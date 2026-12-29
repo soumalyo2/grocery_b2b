@@ -13,13 +13,14 @@ import {
   Truck,
 } from 'lucide-react';
 import type { UserDto } from '../../shared/types';
-import { API_URL, staffAuthApi, staffPosApi, type PosGodown } from './services/api';
+import { API_URL, setOnUnauthorized, staffAuthApi, staffPosApi, type PosGodown } from './services/api';
 import { LoginPage } from './pages/LoginPage';
 import { PosHomePage, type PosLauncherAction } from './pages/PosHomePage';
 import { PosBillingPage } from './pages/PosBillingPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { DueCollectionPage } from './pages/DueCollectionPage';
 import { TruckReceivingPage } from './pages/TruckReceivingPage';
+import { ModalCard } from './components/ModalCard';
 
 const TOKEN_KEY = 'staff_pos_token';
 const THEME_KEY = 'staff_pos_theme';
@@ -42,6 +43,16 @@ export function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [dueFocusCustomerId, setDueFocusCustomerId] = useState<string | undefined>(undefined);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [hasUnsavedCart, setHasUnsavedCart] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  // Forced first-login password change state
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   // Home summary stats
   const [todayBillsCount, setTodayBillsCount] = useState(0);
@@ -62,6 +73,20 @@ export function App() {
     mq.addEventListener?.('change', apply);
     return () => mq.removeEventListener?.('change', apply);
   }, [themeMode]);
+
+  // Global 401 session revocation/expiry interceptor
+  useEffect(() => {
+    setOnUnauthorized(() => {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken(null);
+      setUser(null);
+      setGodown(null);
+      setHasUnsavedCart(false);
+      setView('home');
+      setSessionNotice('Your session ended or was updated by an administrator. Please sign in again.');
+    });
+    return () => setOnUnauthorized(null);
+  }, []);
 
   // Verify session on mount
   useEffect(() => {
@@ -91,8 +116,8 @@ export function App() {
     };
   }, [token]);
 
-  const canBill = Boolean(user && user.canBillPos !== false && user.role !== 'GODOWN_STAFF');
-  const canCollect = Boolean(user && user.canCollectDue !== false && user.role !== 'GODOWN_STAFF');
+  const canBill = Boolean(user && user.canBillPos !== false);
+  const canCollect = Boolean(user && user.canCollectDue !== false);
   const canReceive = Boolean(
     user &&
       (user.canReceiveTrucks ||
@@ -231,8 +256,10 @@ export function App() {
   if (!token || !user) {
     return (
       <LoginPage
+        sessionNotice={sessionNotice}
         onSuccess={(newToken, loggedInUser) => {
           localStorage.setItem(TOKEN_KEY, newToken);
+          setSessionNotice(null);
           setToken(newToken);
           setUser(loggedInUser);
           setView('home');
@@ -242,7 +269,113 @@ export function App() {
   }
 
   const godownName = godown?.name || user.locationName || 'Assigned Godown';
-  const godownCode = godown?.code || 'HUB';
+  const godownCode = godown?.code || user.locationCode || 'HUB';
+
+  if (user.mustChangePassword) {
+    const handlePasswordUpdate = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setPwdError(null);
+      if (!currentPwd) {
+        setPwdError('Enter your current / temporary password');
+        return;
+      }
+      if (newPwd.length < 8) {
+        setPwdError('New password must be at least 8 characters');
+        return;
+      }
+      if (newPwd !== confirmPwd) {
+        setPwdError('New password and confirmation do not match');
+        return;
+      }
+      setPwdSaving(true);
+      try {
+        const res = await staffAuthApi.changeStaffPassword(token, currentPwd, newPwd);
+        localStorage.setItem(TOKEN_KEY, res.token);
+        setToken(res.token);
+        setUser(res.user);
+        setCurrentPwd('');
+        setNewPwd('');
+        setConfirmPwd('');
+      } catch (err: any) {
+        setPwdError(err?.message || 'Failed to update password');
+      } finally {
+        setPwdSaving(false);
+      }
+    };
+
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 20,
+          background: 'var(--pos-bg)',
+        }}
+      >
+        <form
+          onSubmit={handlePasswordUpdate}
+          noValidate
+          className="card"
+          style={{ width: '100%', maxWidth: 440, padding: 28, display: 'grid', gap: 12 }}
+        >
+          <div style={{ fontWeight: 800, fontSize: 17, color: 'var(--pos-navy)' }}>
+            Change Temporary Password
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--pos-muted)', lineHeight: 1.45 }}>
+            Signed in as <strong>{user.name}</strong> ({user.staffCode || user.phone}) · {godownName}.
+            You must set a new personal password before opening the POS counter.
+          </div>
+          {pwdError && (
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--pos-due)' }}>{pwdError}</div>
+          )}
+          <div>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+              Current / Temporary Password *
+            </label>
+            <input
+              className="input"
+              type="password"
+              value={currentPwd}
+              onChange={(e) => setCurrentPwd(e.target.value)}
+              autoFocus
+            />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+              New Password (min 8 characters) *
+            </label>
+            <input
+              className="input"
+              type="password"
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+            />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+              Confirm New Password *
+            </label>
+            <input
+              className="input"
+              type="password"
+              value={confirmPwd}
+              onChange={(e) => setConfirmPwd(e.target.value)}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+            <button type="button" className="btn btn-secondary" onClick={() => void handleLogout()}>
+              Logout
+            </button>
+            <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={pwdSaving}>
+              {pwdSaving ? 'Updating...' : 'Update Password & Open POS'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--pos-bg)' }}>
@@ -396,24 +529,36 @@ export function App() {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 6,
               background: 'rgba(255,255,255,0.08)',
               border: '1px solid rgba(255,255,255,0.16)',
               borderRadius: 999,
               padding: '4px 10px',
+              fontSize: 11.5,
             }}
           >
-            <span style={{ fontWeight: 700, fontSize: 12, color: '#FFFFFF' }}>{user.name}</span>
+            <span style={{ fontWeight: 700, color: '#FFFFFF' }}>{user.name}</span>
             {user.staffCode && (
-              <span className="mono-id" style={{ fontSize: 10.5, color: 'var(--pos-sand)' }}>
-                {user.staffCode}
-              </span>
+              <>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>·</span>
+                <span className="mono-id" style={{ fontSize: 10.5, color: 'var(--pos-sand)' }}>
+                  {user.staffCode}
+                </span>
+              </>
             )}
+            <span style={{ color: 'rgba(255,255,255,0.4)' }}>·</span>
+            <span style={{ color: 'rgba(255,255,255,0.85)', fontWeight: 600 }}>{godownName}</span>
           </div>
 
           <button
             type="button"
-            onClick={() => void handleLogout()}
+            onClick={() => {
+              if (hasUnsavedCart) {
+                setShowLogoutConfirm(true);
+              } else {
+                void handleLogout();
+              }
+            }}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -457,6 +602,7 @@ export function App() {
             selectedGodownId={godown?.id || user.locationId || undefined}
             refreshSignal={refreshSignal}
             onBillFinalized={() => setRefreshSignal((s) => s + 1)}
+            onCartDirtyChange={setHasUnsavedCart}
           />
         )}
         {view === 'dues' && canCollect && (
@@ -488,6 +634,36 @@ export function App() {
           />
         )}
       </main>
+
+      <ModalCard
+        open={showLogoutConfirm}
+        onClose={() => setShowLogoutConfirm(false)}
+        size="sm"
+        title="Active Bill in Progress"
+        subtitle="You have unsaved items in your current POS cart."
+        footerRight={
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowLogoutConfirm(false)}>
+              Stay on POS
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setShowLogoutConfirm(false);
+                setHasUnsavedCart(false);
+                void handleLogout();
+              }}
+            >
+              Discard &amp; Logout
+            </button>
+          </div>
+        }
+      >
+        <div style={{ fontSize: 13, color: 'var(--pos-charcoal)' }}>
+          Logging out now will clear your unsaved counter bill items. Are you sure you want to sign out?
+        </div>
+      </ModalCard>
     </div>
   );
 }

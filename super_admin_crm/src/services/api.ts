@@ -257,6 +257,59 @@ export const crmApi = {
     const qs = p.toString();
     return apiFetch<{ movements: any[] }>(`/api/stock-movements${qs ? `?${qs}` : ''}`, {}, token);
   },
+
+  // Staff Accounts (/api/super-admin/staff)
+  getStaff: (token: string, params?: { locationId?: string; status?: 'all' | 'active' | 'inactive'; q?: string }) => {
+    const p = new URLSearchParams();
+    if (params?.locationId) p.set('locationId', params.locationId);
+    if (params?.status) p.set('status', params.status);
+    if (params?.q) p.set('q', params.q);
+    const qs = p.toString();
+    return apiFetch<{
+      staff: any[];
+      hubs: Array<{ id: string; code: string; name: string; hubAdminName: string | null; activeCount: number; inactiveCount: number }>;
+      kpis: { totalStaff: number; activeLogins: number; resetPending: number; inactive: number };
+    }>(`/api/super-admin/staff${qs ? `?${qs}` : ''}`, {}, token);
+  },
+  createStaff: (
+    token: string,
+    payload: {
+      name: string;
+      phone: string;
+      email?: string;
+      locationId: string;
+      passwordMode: 'generate' | 'manual';
+      password?: string;
+      mustChangePassword: boolean;
+    }
+  ) =>
+    apiFetch<{ staff: any; temporaryPassword: string }>(
+      '/api/super-admin/staff',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  updateStaff: (
+    token: string,
+    id: string,
+    payload: { name?: string; phone?: string; email?: string | null; locationId?: string; auditReason?: string }
+  ) =>
+    apiFetch<{ ok: boolean; sessionRevoked?: boolean }>(
+      `/api/super-admin/staff/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+  resetStaffPassword: (token: string, id: string) =>
+    apiFetch<{ staffCode: string; name: string; phone: string; temporaryPassword: string }>(
+      `/api/super-admin/staff/${id}/reset-password`,
+      { method: 'POST' },
+      token
+    ),
+  setStaffStatus: (token: string, id: string, isActive: boolean, auditReason?: string) =>
+    apiFetch<{ ok: boolean; isActive: boolean }>(
+      `/api/super-admin/staff/${id}/status`,
+      { method: 'POST', body: JSON.stringify({ isActive, auditReason }) },
+      token
+    ),
 };
 
 export function formatRupees(paise: number | undefined | null): string {

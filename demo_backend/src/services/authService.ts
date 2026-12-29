@@ -31,6 +31,7 @@ function mapUserRow(row: any): UserDto {
     phone: row.phone,
     role: row.role as UserRole,
     locationId: row.location_id ?? null,
+    locationCode: row.location_code ?? null,
     locationName: row.location_name ?? null,
     branchId: row.branch_id ?? null,
     branchName: row.branch_name ?? null,
@@ -40,7 +41,11 @@ function mapUserRow(row: any): UserDto {
     shopName: row.shop_name ?? null,
     ownerName: row.owner_name ?? null,
     gstin: row.gstin ?? null,
+    email: row.email ?? null,
     staffCode: row.staff_code ?? null,
+    sessionVersion: row.session_version ?? 1,
+    mustChangePassword: row.must_change_password === 1,
+    lastLoginAt: row.last_login_at ?? null,
     canBillPos: row.can_bill_pos !== 0,
     canCollectDue: row.can_collect_due !== 0,
     canReceiveTrucks: row.can_receive_trucks === 1 || row.role === 'GODOWN_STAFF',
@@ -49,7 +54,7 @@ function mapUserRow(row: any): UserDto {
   };
 }
 
-function issueSessionToken(userId: string, role: UserRole): { token: string; jti: string } {
+function issueSessionToken(userId: string, role: UserRole, sessionVersion = 1): { token: string; jti: string } {
   const db = getDb();
   const jti = uuidv4();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -59,7 +64,7 @@ function issueSessionToken(userId: string, role: UserRole): { token: string; jti
     VALUES (?, ?, ?, 0, ?)
   `).run(uuidv4(), userId, jti, expiresAt);
 
-  const token = jwt.sign({ sub: userId, role, jti }, env.jwtSecret, { expiresIn: '7d' });
+  const token = jwt.sign({ sub: userId, role, jti, sv: sessionVersion }, env.jwtSecret, { expiresIn: '7d' });
   return { token, jti };
 }
 
@@ -271,7 +276,7 @@ export function loginUser(
     throw new AppError(403, 'Account is not authorized for this portal');
   }
 
-  const { token } = issueSessionToken(row.id, row.role);
+  const { token } = issueSessionToken(row.id, row.role, row.session_version ?? 1);
 
   if (row.role === 'LOCATION_ADMIN' || row.role === 'SUPER_ADMIN') {
     recordAudit({
@@ -288,6 +293,144 @@ export function loginUser(
   return { token, user: mapUserRow(row) };
 }
 
+const staffFailedAttempts = new Map<string, { count: number; lockedUntil: number }>();
+
+export function loginStaff(identifierInput: string, password: string) {
+  const raw = identifierInput.trim();
+  if (!raw || !password) {
+    throw new AppError(400, 'Phone or Staff Code and password are required');
+  }
+
+  const rateKey = raw.toUpperCase();
+  const now = Date.now();
+  const attempt = staffFailedAttempts.get(rateKey);
+  if (attempt && attempt.lockedUntil > now) {
+    throw new AppError(429, 'Too many failed login attempts. Please wait a few minutes and try again.');
+  }
+
+  const db = getDb();
+  const normalizedPhone = normalizePhone(raw);
+  const upperCode = raw.toUpperCase();
+
+  const row = db
+    .prepare(`
+      SELECT u.*, l.code as location_code, l.name as location_name, b.name as branch_name
+      FROM users u
+      LEFT JOIN locations l ON u.location_id = l.id
+      LEFT JOIN branches b ON u.branch_id = b.id
+      WHERE (u.phone = ? OR UPPER(COALESCE(u.staff_code, '')) = ?)
+        AND u.role IN ('GODOWN_STAFF', 'STAFF')
+      LIMIT 1
+    `)
+    .get(normalizedPhone, upperCode) as any;
+
+  if (!row || !bcrypt.compareSync(password, row.password_hash)) {
+    const nextCount = (attempt && attempt.lockedUntil <= now ? 0 : attempt?.count || 0) + 1;
+    staffFailedAttempts.set(rateKey, {
+      count: nextCount,
+      lockedUntil: nextCount >= 5 ? now + 5 * 60 * 1000 : 0,
+    });
+    throw new AppError(401, 'Invalid phone/staff code or password');
+  }
+
+  staffFailedAttempts.delete(rateKey);
+
+  if (row.is_active !== 1) {
+    throw new AppError(403, 'Account is deactivated. Contact your Hub Admin or Super Admin.');
+  }
+  if (!row.location_id) {
+    throw new AppError(403, 'Staff account is not assigned to any godown.');
+  }
+
+  const loginIso = new Date().toISOString();
+  db.prepare(`UPDATE users SET last_login_at = ?, last_active_at = ?, updated_at = datetime('now') WHERE id = ?`).run(
+    loginIso,
+    loginIso,
+    row.id
+  );
+  row.last_login_at = loginIso;
+  row.last_active_at = loginIso;
+
+  const { token } = issueSessionToken(row.id, row.role, row.session_version ?? 1);
+
+  recordAudit({
+    actorId: row.id,
+    actorRole: row.role,
+    locationId: row.location_id,
+    action: 'STAFF_LOGIN',
+    entityType: 'USER',
+    entityId: row.id,
+    details: {
+      staffCode: row.staff_code,
+      name: row.name,
+      locationCode: row.location_code,
+      locationName: row.location_name,
+    },
+  });
+
+  return { token, user: mapUserRow(row) };
+}
+
+export function changeStaffPassword(userId: string, currentPassword: string, newPassword: string) {
+  if (!newPassword || newPassword.length < 8) {
+    throw new AppError(400, 'New password must be at least 8 characters');
+  }
+
+  const db = getDb();
+  const row = db
+    .prepare(`
+      SELECT u.*, l.code as location_code, l.name as location_name, b.name as branch_name
+      FROM users u
+      LEFT JOIN locations l ON u.location_id = l.id
+      LEFT JOIN branches b ON u.branch_id = b.id
+      WHERE u.id = ? AND u.role IN ('GODOWN_STAFF', 'STAFF')
+    `)
+    .get(userId) as any;
+
+  if (!row) {
+    throw new AppError(404, 'Staff account not found');
+  }
+  if (row.is_active !== 1) {
+    throw new AppError(403, 'Account is deactivated');
+  }
+  if (!bcrypt.compareSync(currentPassword, row.password_hash)) {
+    throw new AppError(400, 'Current password is incorrect');
+  }
+  if (bcrypt.compareSync(newPassword, row.password_hash)) {
+    throw new AppError(400, 'New password must be different from your current/temporary password');
+  }
+
+  const nextHash = bcrypt.hashSync(newPassword, 10);
+  const nextSessionVersion = (row.session_version ?? 1) + 1;
+
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE users
+      SET password_hash = ?, must_change_password = 0, session_version = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(nextHash, nextSessionVersion, userId);
+
+    db.prepare('UPDATE sessions SET is_revoked = 1 WHERE user_id = ?').run(userId);
+  })();
+
+  row.must_change_password = 0;
+  row.session_version = nextSessionVersion;
+
+  const { token } = issueSessionToken(row.id, row.role, nextSessionVersion);
+
+  recordAudit({
+    actorId: row.id,
+    actorRole: row.role,
+    locationId: row.location_id,
+    action: 'STAFF_PASSWORD_CHANGED',
+    entityType: 'USER',
+    entityId: row.id,
+    details: { staffCode: row.staff_code, sessionVersion: nextSessionVersion },
+  });
+
+  return { token, user: mapUserRow(row) };
+}
+
 export function logoutUser(userId: string, jti: string): void {
   const db = getDb();
   db.prepare('UPDATE sessions SET is_revoked = 1 WHERE token_jti = ? AND user_id = ?').run(jti, userId);
@@ -297,7 +440,7 @@ export function getUserProfile(userId: string): UserDto {
   const db = getDb();
   const row = db
     .prepare(`
-      SELECT u.*, l.name as location_name, b.name as branch_name, c.shop_name, c.owner_name, c.gstin
+      SELECT u.*, l.code as location_code, l.name as location_name, b.name as branch_name, c.shop_name, c.owner_name, c.gstin
       FROM users u
       LEFT JOIN locations l ON u.location_id = l.id
       LEFT JOIN branches b ON u.branch_id = b.id
