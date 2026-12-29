@@ -33,6 +33,12 @@ export function formatPaise(paise: number): string {
   })}`;
 }
 
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function setOnUnauthorized(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
 async function request<T>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -43,6 +49,9 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && token && onUnauthorizedHandler) {
+      onUnauthorizedHandler();
+    }
     const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
       status?: number;
       code?: string;
@@ -154,14 +163,23 @@ export interface CustomerDueSummaryItem {
 }
 
 export const staffAuthApi = {
-  login: (phone: string, password: string) =>
-    request<{ token: string; user: UserDto }>('/api/v1/auth/login', {
+  staffLogin: (identifier: string, password: string) =>
+    request<{ token: string; user: UserDto }>('/api/auth/staff/login', {
       method: 'POST',
-      body: JSON.stringify({ phone, password }),
+      body: JSON.stringify({ identifier, password }),
     }),
-  me: (token: string) => request<{ user: UserDto }>('/api/v1/auth/me', {}, token),
+  changeStaffPassword: (token: string, currentPassword: string, newPassword: string) =>
+    request<{ token: string; user: UserDto }>(
+      '/api/auth/staff/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      },
+      token
+    ),
+  me: (token: string) => request<{ user: UserDto }>('/api/auth/staff/me', {}, token),
   logout: (token: string) =>
-    request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }, token),
+    request<{ ok: boolean }>('/api/auth/staff/logout', { method: 'POST' }, token),
 };
 
 export const staffPosApi = {

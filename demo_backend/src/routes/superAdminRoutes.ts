@@ -3,6 +3,13 @@ import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/auth';
 import { getDb } from '../database/db';
 import {
+  createSuperAdminStaff,
+  listSuperAdminStaff,
+  resetSuperAdminStaffPassword,
+  setSuperAdminStaffStatus,
+  updateSuperAdminStaff,
+} from '../services/staffService';
+import {
   assignLocationToBranch,
   assignUserBranch,
   createBranch,
@@ -265,6 +272,104 @@ superAdminRouter.post('/admins/:id/reset-password', (req, res, next) => {
     const parsed = resetAdminPasswordSchema.parse(req.body);
     resetAdminPassword(req.params.id, parsed.newPassword, req.user!.id);
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+superAdminRouter.get('/staff', (req, res, next) => {
+  try {
+    const locationId = typeof req.query.locationId === 'string' && req.query.locationId ? req.query.locationId : undefined;
+    const status =
+      req.query.status === 'active' || req.query.status === 'inactive' ? req.query.status : 'all';
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    res.json(listSuperAdminStaff({ locationId, status, q }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+superAdminRouter.post('/staff', (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(2, 'Name is required'),
+        phone: z.string().trim().min(10, '10-digit phone is required'),
+        email: z.string().trim().optional().or(z.literal('')),
+        locationId: z.string().trim().min(1, 'Hub assignment is required'),
+        passwordMode: z.enum(['generate', 'manual']).default('generate'),
+        password: z.string().optional(),
+        mustChangePassword: z.boolean().default(true),
+      })
+      .parse(req.body);
+    const out = createSuperAdminStaff({
+      ...parsed,
+      email: parsed.email || undefined,
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json(out);
+  } catch (err) {
+    next(err);
+  }
+});
+
+superAdminRouter.patch('/staff/:id', (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(2).optional(),
+        phone: z.string().trim().min(10).optional(),
+        email: z.string().trim().nullable().optional(),
+        locationId: z.string().trim().min(1).optional(),
+        auditReason: z.string().trim().optional(),
+      })
+      .parse(req.body);
+    res.json(
+      updateSuperAdminStaff({
+        staffId: req.params.id,
+        ...parsed,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+      })
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+superAdminRouter.post('/staff/:id/reset-password', (req, res, next) => {
+  try {
+    const out = resetSuperAdminStaffPassword({
+      staffId: req.params.id,
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+});
+
+superAdminRouter.post('/staff/:id/status', (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        isActive: z.boolean(),
+        auditReason: z.string().trim().optional(),
+      })
+      .parse(req.body);
+    res.json(
+      setSuperAdminStaffStatus({
+        staffId: req.params.id,
+        isActive: parsed.isActive,
+        auditReason: parsed.auditReason,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+      })
+    );
   } catch (err) {
     next(err);
   }

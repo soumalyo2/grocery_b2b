@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../database/db';
 import { AppError } from './authService';
@@ -15,7 +16,7 @@ function nextStaffCode(godownCode: string): string {
   `).run(seqKey);
   db.prepare(`UPDATE document_sequences SET current_val = current_val + 1, updated_at = datetime('now') WHERE seq_key = ?`).run(seqKey);
   const row = db.prepare('SELECT current_val FROM document_sequences WHERE seq_key = ?').get(seqKey) as { current_val: number };
-  return `STF-${godownCode.toUpperCase()}-${String(row.current_val + 1).padStart(3, '0')}`;
+  return `STF-${godownCode.toUpperCase()}-${String(row.current_val).padStart(3, '0')}`;
 }
 
 export function listStaff(filters: {
@@ -413,4 +414,431 @@ export function getHubOperationsDashboard(godownId: string) {
     },
     priorityQueue,
   };
+}
+
+const INDIAN_MOBILE_RE = /^[6-9]\d{9}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function generateTempStaffPassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  let out = 'Stf@';
+  for (let i = 0; i < 6; i += 1) {
+    out += chars[crypto.randomInt(0, chars.length)];
+  }
+  return out;
+}
+
+export function listSuperAdminStaff(filters: {
+  locationId?: string;
+  status?: 'all' | 'active' | 'inactive';
+  q?: string;
+}) {
+  const db = getDb();
+
+  const hubs = db
+    .prepare(`
+      SELECT
+        l.id, l.code, l.name, l.is_active,
+        (
+          SELECT u.name FROM users u
+          WHERE u.location_id = l.id AND u.role = 'LOCATION_ADMIN' AND u.is_active = 1
+          ORDER BY u.created_at ASC LIMIT 1
+        ) as hub_admin_name,
+        (
+          SELECT COUNT(*) FROM users u
+          WHERE u.location_id = l.id AND u.role IN ('GODOWN_STAFF', 'STAFF') AND u.is_active = 1
+        ) as active_count,
+        (
+          SELECT COUNT(*) FROM users u
+          WHERE u.location_id = l.id AND u.role IN ('GODOWN_STAFF', 'STAFF') AND u.is_active = 0
+        ) as inactive_count
+      FROM locations l
+      WHERE l.is_active = 1
+      ORDER BY l.name ASC
+    `)
+    .all() as any[];
+
+  const conditions: string[] = ["u.role IN ('GODOWN_STAFF', 'STAFF')"];
+  const params: any[] = [];
+
+  if (filters.locationId) {
+    conditions.push('u.location_id = ?');
+    params.push(filters.locationId);
+  }
+  if (filters.status === 'active') {
+    conditions.push('u.is_active = 1');
+  } else if (filters.status === 'inactive') {
+    conditions.push('u.is_active = 0');
+  }
+  if (filters.q?.trim()) {
+    const q = `%${filters.q.trim()}%`;
+    conditions.push(
+      "(u.name LIKE ? OR u.phone LIKE ? OR COALESCE(u.staff_code, '') LIKE ? OR COALESCE(u.email, '') LIKE ?)"
+    );
+    params.push(q, q, q, q);
+  }
+
+  const rows = db
+    .prepare(`
+      SELECT
+        u.id, u.staff_code, u.name, u.phone, u.email, u.location_id, u.branch_id,
+        u.is_active, COALESCE(u.must_change_password, 0) as must_change_password,
+        u.last_login_at, COALESCE(u.session_version, 1) as session_version, u.created_at,
+        l.code as location_code, l.name as location_name,
+        (
+          SELECT COUNT(*) FROM invoices i
+          WHERE i.created_by_user_id = u.id OR i.created_by = u.id
+        ) as pos_bill_count
+      FROM users u
+      LEFT JOIN locations l ON u.location_id = l.id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY u.is_active DESC, l.name ASC, u.name ASC
+    `)
+    .all(...params) as any[];
+
+  const staff = rows.map((r) => ({
+    id: r.id,
+    staffCode: r.staff_code,
+    name: r.name,
+    phone: r.phone,
+    email: r.email || null,
+    locationId: r.location_id,
+    locationCode: r.location_code,
+    locationName: r.location_name,
+    isActive: r.is_active === 1,
+    mustChangePassword: r.must_change_password === 1,
+    lastLoginAt: r.last_login_at || null,
+    sessionVersion: r.session_version ?? 1,
+    posBillCount: r.pos_bill_count || 0,
+    createdAt: r.created_at,
+  }));
+
+  // KPI counts scoped by locationId (if selected) regardless of status/search filter
+  const kpiRows = db
+    .prepare(`
+      SELECT u.is_active, COALESCE(u.must_change_password, 0) as must_change_password
+      FROM users u
+      WHERE u.role IN ('GODOWN_STAFF', 'STAFF')
+        ${filters.locationId ? 'AND u.location_id = ?' : ''}
+    `)
+    .all(...(filters.locationId ? [filters.locationId] : [])) as Array<{
+    is_active: number;
+    must_change_password: number;
+  }>;
+
+  const kpis = {
+    totalStaff: kpiRows.length,
+    activeLogins: kpiRows.filter((r) => r.is_active === 1).length,
+    resetPending: kpiRows.filter((r) => r.is_active === 1 && r.must_change_password === 1).length,
+    inactive: kpiRows.filter((r) => r.is_active === 0).length,
+  };
+
+  return {
+    staff,
+    hubs: hubs
+      .filter((h) => !filters.locationId || h.id === filters.locationId)
+      .map((h) => ({
+        id: h.id,
+        code: h.code,
+        name: h.name,
+        hubAdminName: h.hub_admin_name || null,
+        activeCount: h.active_count || 0,
+        inactiveCount: h.inactive_count || 0,
+      })),
+    kpis,
+  };
+}
+
+export function createSuperAdminStaff(input: {
+  name: string;
+  phone: string;
+  email?: string;
+  locationId: string;
+  passwordMode: 'generate' | 'manual';
+  password?: string;
+  mustChangePassword?: boolean;
+  actorId: string;
+  actorRole: UserRole;
+}) {
+  const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
+  if (!INDIAN_MOBILE_RE.test(cleanPhone)) {
+    throw new AppError(400, 'Phone must be a valid 10-digit Indian mobile number starting with 6–9');
+  }
+
+  const cleanEmail = input.email?.trim() || null;
+  if (cleanEmail && !EMAIL_RE.test(cleanEmail)) {
+    throw new AppError(400, 'Enter a valid email address');
+  }
+
+  const rawPassword =
+    input.passwordMode === 'manual' ? (input.password || '').trim() : generateTempStaffPassword();
+  if (rawPassword.length < 8) {
+    throw new AppError(400, 'Password must be at least 8 characters');
+  }
+
+  const mustChange = input.mustChangePassword ?? true;
+  const db = getDb();
+  const id = uuidv4();
+
+  const created = db.transaction(() => {
+    const loc = db.prepare('SELECT id, code, name, branch_id FROM locations WHERE id = ?').get(input.locationId) as
+      | { id: string; code: string; name: string; branch_id: string | null }
+      | undefined;
+    if (!loc) throw new AppError(404, 'Hub / Godown not found');
+
+    const dupPhone = db.prepare('SELECT id FROM users WHERE phone = ?').get(cleanPhone);
+    if (dupPhone) throw new AppError(409, 'Phone number is already registered');
+
+    const staffCode = nextStaffCode(loc.code);
+    const hash = bcrypt.hashSync(rawPassword, 10);
+
+    db.prepare(`
+      INSERT INTO users (
+        id, name, phone, email, password_hash, role, location_id, branch_id,
+        staff_code, must_change_password, session_version,
+        can_bill_pos, can_collect_due, can_receive_trucks, is_active
+      ) VALUES (?, ?, ?, ?, ?, 'GODOWN_STAFF', ?, ?, ?, ?, 1, 1, 1, 1, 1)
+    `).run(id, input.name.trim(), cleanPhone, cleanEmail, hash, loc.id, loc.branch_id, staffCode, mustChange ? 1 : 0);
+
+    recordAudit({
+      actorId: input.actorId,
+      actorRole: input.actorRole,
+      locationId: loc.id,
+      action: 'STAFF_CREATED',
+      entityType: 'USER',
+      entityId: id,
+      details: {
+        old: null,
+        new: {
+          staffCode,
+          name: input.name.trim(),
+          phone: cleanPhone,
+          email: cleanEmail,
+          locationCode: loc.code,
+          locationName: loc.name,
+          mustChangePassword: mustChange,
+        },
+      },
+    });
+
+    return {
+      staff: {
+        id,
+        staffCode,
+        name: input.name.trim(),
+        phone: cleanPhone,
+        email: cleanEmail,
+        locationId: loc.id,
+        locationCode: loc.code,
+        locationName: loc.name,
+        isActive: true,
+        mustChangePassword: mustChange,
+        lastLoginAt: null,
+        posBillCount: 0,
+      },
+      temporaryPassword: rawPassword,
+    };
+  })();
+
+  return created;
+}
+
+export function updateSuperAdminStaff(input: {
+  staffId: string;
+  name?: string;
+  phone?: string;
+  email?: string | null;
+  locationId?: string;
+  auditReason?: string;
+  actorId: string;
+  actorRole: UserRole;
+}) {
+  const db = getDb();
+  return db.transaction(() => {
+    const user = db
+      .prepare(`
+        SELECT u.*, l.code as location_code, l.name as location_name
+        FROM users u
+        LEFT JOIN locations l ON u.location_id = l.id
+        WHERE u.id = ? AND u.role IN ('GODOWN_STAFF', 'STAFF')
+      `)
+      .get(input.staffId) as any;
+    if (!user) throw new AppError(404, 'Staff member not found');
+
+    const nextName = input.name?.trim() || user.name;
+    let nextPhone = user.phone;
+    if (input.phone !== undefined) {
+      const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
+      if (!INDIAN_MOBILE_RE.test(cleanPhone)) {
+        throw new AppError(400, 'Phone must be a valid 10-digit Indian mobile number starting with 6–9');
+      }
+      if (cleanPhone !== user.phone) {
+        const dup = db.prepare('SELECT id FROM users WHERE phone = ? AND id != ?').get(cleanPhone, user.id);
+        if (dup) throw new AppError(409, 'Phone number is already registered to another user');
+      }
+      nextPhone = cleanPhone;
+    }
+
+    let nextEmail = user.email ?? null;
+    if (input.email !== undefined) {
+      const cleanEmail = input.email?.trim() || null;
+      if (cleanEmail && !EMAIL_RE.test(cleanEmail)) {
+        throw new AppError(400, 'Enter a valid email address');
+      }
+      nextEmail = cleanEmail;
+    }
+
+    let nextLocationId = user.location_id;
+    let nextBranchId = user.branch_id;
+    let nextLocationCode = user.location_code;
+    let nextLocationName = user.location_name;
+    const isReassigningHub = Boolean(input.locationId && input.locationId !== user.location_id);
+
+    if (isReassigningHub) {
+      if (!input.auditReason || input.auditReason.trim().length < 5) {
+        throw new AppError(400, 'Audit reason (at least 5 characters) is required when reassigning hub');
+      }
+      const newLoc = db
+        .prepare('SELECT id, code, name, branch_id FROM locations WHERE id = ?')
+        .get(input.locationId!) as { id: string; code: string; name: string; branch_id: string | null } | undefined;
+      if (!newLoc) throw new AppError(404, 'Target hub not found');
+      nextLocationId = newLoc.id;
+      nextBranchId = newLoc.branch_id;
+      nextLocationCode = newLoc.code;
+      nextLocationName = newLoc.name;
+    }
+
+    const nextSessionVersion = isReassigningHub ? (user.session_version ?? 1) + 1 : user.session_version ?? 1;
+
+    db.prepare(`
+      UPDATE users
+      SET name = ?, phone = ?, email = ?, location_id = ?, branch_id = ?,
+          session_version = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(nextName, nextPhone, nextEmail, nextLocationId, nextBranchId, nextSessionVersion, user.id);
+
+    if (isReassigningHub) {
+      db.prepare('UPDATE sessions SET is_revoked = 1 WHERE user_id = ?').run(user.id);
+    }
+
+    recordAudit({
+      actorId: input.actorId,
+      actorRole: input.actorRole,
+      locationId: nextLocationId,
+      action: isReassigningHub ? 'STAFF_HUB_REASSIGNED' : 'STAFF_UPDATED',
+      entityType: 'USER',
+      entityId: user.id,
+      details: {
+        staffCode: user.staff_code,
+        reason: input.auditReason?.trim() || null,
+        old: {
+          name: user.name,
+          phone: user.phone,
+          email: user.email || null,
+          locationCode: user.location_code,
+          locationName: user.location_name,
+        },
+        new: {
+          name: nextName,
+          phone: nextPhone,
+          email: nextEmail,
+          locationCode: nextLocationCode,
+          locationName: nextLocationName,
+        },
+      },
+    });
+
+    return { ok: true, sessionRevoked: isReassigningHub };
+  })();
+}
+
+export function resetSuperAdminStaffPassword(input: {
+  staffId: string;
+  actorId: string;
+  actorRole: UserRole;
+}) {
+  const db = getDb();
+  return db.transaction(() => {
+    const user = db
+      .prepare("SELECT * FROM users WHERE id = ? AND role IN ('GODOWN_STAFF', 'STAFF')")
+      .get(input.staffId) as any;
+    if (!user) throw new AppError(404, 'Staff member not found');
+
+    const temporaryPassword = generateTempStaffPassword();
+    const nextHash = bcrypt.hashSync(temporaryPassword, 10);
+    const nextSv = (user.session_version ?? 1) + 1;
+
+    db.prepare(`
+      UPDATE users
+      SET password_hash = ?, must_change_password = 1, session_version = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(nextHash, nextSv, user.id);
+
+    db.prepare('UPDATE sessions SET is_revoked = 1 WHERE user_id = ?').run(user.id);
+
+    recordAudit({
+      actorId: input.actorId,
+      actorRole: input.actorRole,
+      locationId: user.location_id,
+      action: 'STAFF_PASSWORD_RESET',
+      entityType: 'USER',
+      entityId: user.id,
+      details: {
+        staffCode: user.staff_code,
+        old: { mustChangePassword: user.must_change_password === 1, sessionVersion: user.session_version ?? 1 },
+        new: { mustChangePassword: true, sessionVersion: nextSv },
+      },
+    });
+
+    return {
+      staffCode: user.staff_code,
+      name: user.name,
+      phone: user.phone,
+      temporaryPassword,
+    };
+  })();
+}
+
+export function setSuperAdminStaffStatus(input: {
+  staffId: string;
+  isActive: boolean;
+  auditReason?: string;
+  actorId: string;
+  actorRole: UserRole;
+}) {
+  const db = getDb();
+  return db.transaction(() => {
+    const user = db
+      .prepare("SELECT * FROM users WHERE id = ? AND role IN ('GODOWN_STAFF', 'STAFF')")
+      .get(input.staffId) as any;
+    if (!user) throw new AppError(404, 'Staff member not found');
+
+    const nextActive = input.isActive ? 1 : 0;
+    const nextSv = !input.isActive ? (user.session_version ?? 1) + 1 : user.session_version ?? 1;
+
+    db.prepare(`
+      UPDATE users SET is_active = ?, session_version = ?, updated_at = datetime('now') WHERE id = ?
+    `).run(nextActive, nextSv, user.id);
+
+    if (!input.isActive) {
+      db.prepare('UPDATE sessions SET is_revoked = 1 WHERE user_id = ?').run(user.id);
+    }
+
+    recordAudit({
+      actorId: input.actorId,
+      actorRole: input.actorRole,
+      locationId: user.location_id,
+      action: input.isActive ? 'STAFF_REACTIVATED' : 'STAFF_DEACTIVATED',
+      entityType: 'USER',
+      entityId: user.id,
+      details: {
+        staffCode: user.staff_code,
+        reason: input.auditReason?.trim() || null,
+        old: { isActive: user.is_active === 1 },
+        new: { isActive: input.isActive },
+      },
+    });
+
+    return { ok: true, isActive: input.isActive };
+  })();
 }

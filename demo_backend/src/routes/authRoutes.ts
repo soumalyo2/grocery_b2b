@@ -1,7 +1,10 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/auth';
 import {
+  changeStaffPassword,
   getUserProfile,
+  loginStaff,
   loginUser,
   logoutUser,
   sendCustomerOtp,
@@ -45,6 +48,56 @@ authRouter.post('/login', (req, res, next) => {
         : undefined;
     const result = loginUser(parsed.phone, parsed.password, allowedRoles);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/staff/login', (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        identifier: z.string().trim().min(1, 'Phone or Staff Code is required').optional(),
+        phone: z.string().trim().min(1).optional(),
+        password: z.string().min(1, 'Password is required'),
+      })
+      .parse(req.body);
+    const identifier = parsed.identifier || parsed.phone || '';
+    const result = loginStaff(identifier, parsed.password);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/staff/change-password', authenticate, requireRole('GODOWN_STAFF', 'STAFF'), (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        currentPassword: z.string().min(1, 'Current password is required'),
+        newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+      })
+      .parse(req.body);
+    const result = changeStaffPassword(req.user!.id, parsed.currentPassword, parsed.newPassword);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/staff/logout', authenticate, (req, res) => {
+  if (req.user) {
+    logoutUser(req.user.id, req.user.jti);
+  }
+  res.json({ ok: true });
+});
+
+authRouter.get('/staff/me', authenticate, requireRole('GODOWN_STAFF', 'STAFF'), (req, res, next) => {
+  try {
+    const user = getUserProfile(req.user!.id);
+    res.json({ user });
   } catch (err) {
     next(err);
   }

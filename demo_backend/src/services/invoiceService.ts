@@ -30,7 +30,7 @@ function assertActorInvoiceAccess(
   actor: AuthenticatedUser,
   invoice: { branch_id: string; godown_id: string; customer_id: string }
 ) {
-  if (actor.role === 'STAFF') {
+  if (actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF') {
     if (actor.locationId && invoice.godown_id !== actor.locationId) {
       throw new AppError(403, 'Access denied: invoice belongs to another godown');
     }
@@ -62,11 +62,11 @@ export type CreateInvoiceInput = Omit<CreateInvoicePayload, 'customerId'> & {
 export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedUser) {
   const db = getDb();
 
-  if (actor.role === 'STAFF') {
-    if (!actor.branchId || !actor.locationId) {
-      throw new AppError(403, 'Staff user is not assigned to a branch and godown');
+  if (actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF') {
+    if (!actor.locationId) {
+      throw new AppError(403, 'Staff user is not assigned to a godown');
     }
-    if (payload.branchId !== actor.branchId) {
+    if (actor.branchId && payload.branchId !== actor.branchId) {
       throw new AppError(403, 'Access denied: cannot create invoice for another branch');
     }
     if (payload.godownId !== actor.locationId) {
@@ -133,7 +133,7 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         | undefined;
       if (!custRow) throw new AppError(404, 'Customer not found');
       if (
-        (actor.role === 'LOCATION_ADMIN' || actor.role === 'STAFF') &&
+        (actor.role === 'LOCATION_ADMIN' || actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF') &&
         custRow.owner_godown_id &&
         custRow.owner_godown_id !== payload.godownId
       ) {
@@ -415,15 +415,21 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
 
     const invoiceId = uuidv4();
     const invoiceNumber = generateInvoiceNumber();
+    const actorRow = db.prepare('SELECT name, staff_code FROM users WHERE id = ?').get(actor.id) as
+      | { name: string; staff_code: string | null }
+      | undefined;
+    const createdByName = actorRow?.name ?? actor.name ?? null;
+    const createdByCode = actorRow?.staff_code ?? actor.staffCode ?? null;
 
     db.prepare(`
       INSERT INTO invoices (
-        id, invoice_number, branch_id, godown_id, customer_id, created_by, booking_id,
+        id, invoice_number, branch_id, godown_id, customer_id, created_by,
+        created_by_user_id, created_by_name, created_by_code, booking_id,
         order_type, fulfillment_type, delivery_note, idempotency_key,
         subtotal_paise, delivery_fee_paise, is_tax_enabled, tax_amount_paise,
         total_amount_paise, previous_due_paise, paid_amount_paise, due_amount_paise,
         is_locked, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     `).run(
       invoiceId,
       invoiceNumber,
@@ -431,6 +437,9 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       payload.godownId,
       resolvedCustomerId,
       actor.id,
+      actor.id,
+      createdByName,
+      createdByCode,
       payload.bookingId ?? null,
       payload.orderType,
       fulfillmentType,
@@ -503,16 +512,18 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
 
     db.prepare(`
       INSERT INTO customer_due_ledger (
-        id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
-      ) VALUES (?, ?, ?, 'ORDER_INVOICE', 'ORDER', ?, ?, ?, ?)
-    `).run(uuidv4(), resolvedCustomerId, payload.godownId, invoiceNumber, totalAmountPaise, `Order invoice ${invoiceNumber}`, actor.id);
+        id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by,
+        created_by_user_id, created_by_name, created_by_code
+      ) VALUES (?, ?, ?, 'ORDER_INVOICE', 'ORDER', ?, ?, ?, ?, ?, ?, ?)
+    `).run(uuidv4(), resolvedCustomerId, payload.godownId, invoiceNumber, totalAmountPaise, `Order invoice ${invoiceNumber}`, actor.id, actor.id, createdByName, createdByCode);
 
     if (paidAmountPaise > 0) {
       db.prepare(`
         INSERT INTO customer_due_ledger (
-          id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
-        ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?)
-      `).run(uuidv4(), resolvedCustomerId, payload.godownId, invoiceNumber, -paidAmountPaise, `Payment on ${invoiceNumber}`, actor.id);
+          id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by,
+          created_by_user_id, created_by_name, created_by_code
+        ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?, ?, ?, ?)
+      `).run(uuidv4(), resolvedCustomerId, payload.godownId, invoiceNumber, -paidAmountPaise, `Payment on ${invoiceNumber}`, actor.id, actor.id, createdByName, createdByCode);
     }
 
     recordAudit({
@@ -605,11 +616,16 @@ export function collectDueInstallment(
       WHERE id = ?
     `).run(amountPaise, invoice.customer_id);
 
+    const payActorRow = db.prepare('SELECT name, staff_code FROM users WHERE id = ?').get(actor.id) as
+      | { name: string; staff_code: string | null }
+      | undefined;
+
     db.prepare(`
       INSERT INTO customer_due_ledger (
-        id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
-      ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?)
-    `).run(uuidv4(), invoice.customer_id, invoice.godown_id, invoice.invoice_number, -amountPaise, payload.notes?.trim() || `Due collection for ${invoice.invoice_number}`, actor.id);
+        id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by,
+        created_by_user_id, created_by_name, created_by_code
+      ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?, ?, ?, ?)
+    `).run(uuidv4(), invoice.customer_id, invoice.godown_id, invoice.invoice_number, -amountPaise, payload.notes?.trim() || `Due collection for ${invoice.invoice_number}`, actor.id, actor.id, payActorRow?.name ?? actor.name ?? null, payActorRow?.staff_code ?? actor.staffCode ?? null);
 
     recordAudit({
       actorId: actor.id,
@@ -786,7 +802,7 @@ export function listInvoices(
   const conditions: string[] = [];
   const params: any[] = [];
 
-  if (actor.role === 'STAFF') {
+  if (actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF') {
     if (!actor.locationId) throw new AppError(403, 'Staff user is not assigned to any godown');
     conditions.push('i.godown_id = ?');
     params.push(actor.locationId);
@@ -860,11 +876,17 @@ export function getPosContext(actor: AuthenticatedUser) {
   if (actor.branchId) {
     branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(actor.branchId);
   }
-  if (!branch && actor.role !== 'STAFF') {
+  if (!branch && actor.locationId) {
+    const loc = db.prepare('SELECT branch_id FROM locations WHERE id = ?').get(actor.locationId) as { branch_id: string | null } | undefined;
+    if (loc?.branch_id) {
+      branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(loc.branch_id);
+    }
+  }
+  if (!branch && actor.role !== 'STAFF' && actor.role !== 'GODOWN_STAFF') {
     branch = db.prepare('SELECT * FROM branches WHERE is_active = 1 ORDER BY created_at ASC LIMIT 1').get();
   }
   if (!branch) {
-    if (actor.role === 'STAFF') {
+    if (actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF') {
       throw new AppError(403, 'Staff user is not assigned to any branch');
     }
     branch = {
@@ -879,7 +901,7 @@ export function getPosContext(actor: AuthenticatedUser) {
     };
   }
 
-  const isHubScoped = (actor.role === 'STAFF' || actor.role === 'LOCATION_ADMIN') && Boolean(actor.locationId);
+  const isHubScoped = (actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF' || actor.role === 'LOCATION_ADMIN') && Boolean(actor.locationId);
 
   let godowns: any[] = [];
   if (isHubScoped && actor.locationId) {
@@ -1045,7 +1067,7 @@ export function getCustomerDueSummary(actor: AuthenticatedUser) {
   const invConditions = ['i.due_amount_paise > 0'];
   const invParams: any[] = [];
 
-  if (actor.role === 'STAFF') {
+  if (actor.role === 'STAFF' || actor.role === 'GODOWN_STAFF') {
     if (!actor.locationId) throw new AppError(403, 'Staff user is not assigned to any godown');
     invConditions.push('i.godown_id = ?');
     invParams.push(actor.locationId);

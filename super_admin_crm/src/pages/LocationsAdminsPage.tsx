@@ -11,9 +11,18 @@ function isWbPincode(pin: string): boolean {
   return /^\d{6}$/.test(pin) && n >= 700001 && n <= 743999;
 }
 
-export function LocationsPage({ token, refreshSignal }: { token: string; refreshSignal: number }) {
+export function LocationsPage({
+  token,
+  refreshSignal,
+  onOpenStaffForHub,
+}: {
+  token: string;
+  refreshSignal: number;
+  onOpenStaffForHub?: (locationId: string) => void;
+}) {
   const [locations, setLocations] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [staffCountsByHub, setStaffCountsByHub] = useState<Record<string, number>>({});
 
   const [showBranchModal, setShowBranchModal] = useState(false);
   const [bCode, setBCode] = useState('');
@@ -34,6 +43,15 @@ export function LocationsPage({ token, refreshSignal }: { token: string; refresh
   const load = useCallback(() => {
     crmApi.getLocations(token).then((r) => setLocations(r.locations || []));
     crmApi.getBranches(token).then((r) => setBranches(r.branches || [])).catch(() => {});
+    crmApi.getStaff(token).then((stRes) => {
+      if (stRes?.hubs) {
+        const map: Record<string, number> = {};
+        stRes.hubs.forEach((h: any) => {
+          map[h.id] = h.activeCount || 0;
+        });
+        setStaffCountsByHub(map);
+      }
+    }).catch(() => {});
   }, [token]);
 
   useEffect(() => {
@@ -168,6 +186,25 @@ export function LocationsPage({ token, refreshSignal }: { token: string; refresh
               <div>
                 <strong>Assigned Hub Admin:</strong>{' '}
                 {(loc.assignedAdmins || []).map((a: any) => `${stripNameSuffix(a.name)} (${a.phone})`).join(', ') || 'None'}
+              </div>
+              <div>
+                <strong>POS Staff:</strong>{' '}
+                <button
+                  type="button"
+                  onClick={() => onOpenStaffForHub?.(loc.id)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'var(--pos-steel)',
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  {staffCountsByHub[loc.id] ?? 0} active →
+                </button>
               </div>
               <div>
                 <strong style={{ display: 'block', marginBottom: 4 }}>Serviceable Pincodes:</strong>

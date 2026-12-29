@@ -31,6 +31,7 @@ export interface UserDto {
   phone: string;
   role: UserRole;
   locationId: string | null;
+  locationCode?: string | null;
   locationName?: string | null;
   branchId?: string | null;
   branchName?: string | null;
@@ -40,7 +41,11 @@ export interface UserDto {
   shopName?: string | null;
   ownerName?: string | null;
   gstin?: string | null;
+  email?: string | null;
   staffCode?: string | null;
+  sessionVersion?: number;
+  mustChangePassword?: boolean;
+  lastLoginAt?: string | null;
   canBillPos?: boolean;
   canCollectDue?: boolean;
   canReceiveTrucks?: boolean;

@@ -338,10 +338,15 @@ export function collectDueTransaction(input: CollectDueInput) {
         );
       }
 
+      const actorRow = db.prepare('SELECT name, staff_code FROM users WHERE id = ?').get(input.actorId) as
+        | { name: string; staff_code: string | null }
+        | undefined;
+
       db.prepare(`
         INSERT INTO customer_due_ledger (
-          id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by
-        ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?)
+          id, customer_id, godown_id, entry_type, ref_type, ref_id, amount_signed_paise, note, created_by,
+          created_by_user_id, created_by_name, created_by_code
+        ) VALUES (?, ?, ?, 'PAYMENT_RECEIVED', 'PAYMENT', ?, ?, ?, ?, ?, ?, ?)
       `).run(
         uuidv4(),
         input.customerId,
@@ -349,7 +354,10 @@ export function collectDueTransaction(input: CollectDueInput) {
         receiptNo,
         -applyPaise,
         `Due receipt ${receiptNo} (${item.refNo})${input.note ? ` · ${input.note.trim()}` : ''}`,
-        input.actorId
+        input.actorId,
+        input.actorId,
+        actorRow?.name ?? null,
+        actorRow?.staff_code ?? null
       );
     }
 

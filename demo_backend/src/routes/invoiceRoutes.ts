@@ -4,6 +4,7 @@ import {
   authenticate,
   enforceBranchScope,
   enforceInvoiceImmutability,
+  enforceLocationScope,
   requireRole,
 } from '../middleware/auth';
 import { getDb } from '../database/db';
@@ -91,12 +92,16 @@ const processReturnSchema = z.object({
 
 invoiceRouter.post(
   '/',
-  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF'),
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF', 'GODOWN_STAFF'),
   (req, res, next) => {
     try {
       const payload = createInvoiceSchema.parse(req.body);
       const scopedBranch = enforceBranchScope(req, res, payload.branchId);
       if (req.user?.role === 'STAFF' && !scopedBranch) return;
+      if (req.user?.role === 'GODOWN_STAFF' || req.user?.role === 'STAFF') {
+        const scopedGodown = enforceLocationScope(req, res, payload.godownId);
+        if (!scopedGodown) return;
+      }
       const invoice = createInvoice(payload, req.user!);
       res.status(201).json({ invoice });
     } catch (err) {
@@ -175,7 +180,7 @@ invoiceRouter.get('/', (req, res, next) => {
 
 invoiceRouter.get(
   '/pos-context',
-  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF'),
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF', 'GODOWN_STAFF'),
   (req, res, next) => {
     try {
       const context = getPosContext(req.user!);
@@ -188,7 +193,7 @@ invoiceRouter.get(
 
 invoiceRouter.get(
   '/due-summary',
-  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF'),
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF', 'GODOWN_STAFF'),
   (req, res, next) => {
     try {
       const customers = getCustomerDueSummary(req.user!);
@@ -245,7 +250,7 @@ invoiceRouter.delete('/:id', ...handleLockedMutation);
 
 invoiceRouter.post(
   '/:id/payments',
-  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF'),
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF', 'GODOWN_STAFF'),
   (req, res, next) => {
     try {
       const parsed = collectInstallmentSchema.parse(req.body);
@@ -326,7 +331,7 @@ invoiceRouter.post(
 
 invoiceRouter.post(
   '/:id/returns',
-  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF'),
+  requireRole('SUPER_ADMIN', 'LOCATION_ADMIN', 'STAFF', 'GODOWN_STAFF'),
   (req, res, next) => {
     try {
       const parsed = processReturnSchema.parse(req.body);

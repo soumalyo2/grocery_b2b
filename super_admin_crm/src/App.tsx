@@ -1,23 +1,29 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   Bell,
+  Boxes,
   ChevronDown,
   ChevronRight,
-  Globe,
-  MapPin,
-  UserCog,
   ClipboardList,
-  Users,
-  Boxes,
-  Tags,
-  Truck,
-  AlertTriangle,
-  ShieldCheck,
-  Search,
+  ClipboardX,
+  Globe,
+  IdCard,
   LogOut,
-  Sun,
-  Moon,
+  MapPin,
+  MessageSquareWarning,
   Monitor,
+  Moon,
+  Route,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Sun,
+  Tag,
+  Truck,
+  UserCog,
+  Users,
+  AlertTriangle,
 } from 'lucide-react';
 import { API_URL, crmApi } from './services/api';
 import { ModalCard } from './components/ModalCard';
@@ -25,6 +31,7 @@ import { BOOKING_STATUS_META, fmtInrPaise, stripNameSuffix } from './utils/forma
 import { LoginPage } from './pages/LoginPage';
 import { GlobalDashboardPage } from './pages/GlobalDashboardPage';
 import { AdminsPage, LocationsPage } from './pages/LocationsAdminsPage';
+import { StaffAccountsPage } from './pages/StaffAccountsPage';
 import { GlobalBookingsPage, GlobalCustomersPage } from './pages/GlobalBookingsCustomersPage';
 import { GlobalCatalogPage, GlobalInventoryPage } from './pages/GlobalInventoryCatalogPage';
 import {
@@ -51,23 +58,25 @@ type Tab =
   | 'customers'
   | 'complaints'
   | 'admins'
+  | 'staff'
   | 'audit';
 
 const BREADCRUMBS: Record<Tab, string> = {
   dashboard: 'Overview / Global Ecosystem',
-  truck_loads: 'Truck Distribution / Truck Loads & Dispatch',
-  network_stock: 'Truck Distribution / Network Stock Matrix',
-  claims: 'Truck Distribution / Discrepancy & Claims',
+  truck_loads: 'Distribution / Truck Loads & Dispatch',
+  network_stock: 'Warehouse / Network Stock',
+  claims: 'Distribution / Discrepancy & Claims',
   bookings: 'Orders & Fulfilment / All Bookings',
   stock_conflicts: 'Orders & Fulfilment / Stock Alerts',
   cancellations: 'Orders & Fulfilment / Cancellations',
-  locations: 'Warehouse & Catalogue / Godowns & Pincodes',
-  inventory: 'Warehouse & Catalogue / Inventory & Transfers',
-  catalog: 'Warehouse & Catalogue / Catalogue, Units & Rates',
-  delivery: 'Warehouse & Catalogue / Delivery Rules',
+  locations: 'Warehouse / Godowns & Pincodes',
+  inventory: 'Warehouse / Inventory & Transfers',
+  catalog: 'Warehouse / Catalogue, Units & Rates',
+  delivery: 'Distribution / Delivery Rules',
   customers: 'Customers & Support / All Customers',
   complaints: 'Customers & Support / Complaints',
   admins: 'Governance / Admin Accounts',
+  staff: 'Governance / Staff Accounts',
   audit: 'Governance / Global Audit Logs',
 };
 
@@ -87,6 +96,7 @@ export default function App() {
     overview: true,
     orders: true,
     warehouse: true,
+    distribution: true,
     customers: true,
     governance: true,
   });
@@ -241,20 +251,26 @@ export default function App() {
       items: [
         { id: 'bookings', label: 'All Bookings', icon: ClipboardList, badge: counts.bookings },
         { id: 'stock_conflicts', label: 'Stock Alerts', icon: AlertTriangle, badge: counts.lowStock, urgent: true },
-        { id: 'cancellations', label: 'Cancellations', icon: ClipboardList, badge: counts.cancellations, urgent: true },
+        { id: 'cancellations', label: 'Cancellations', icon: ClipboardX, badge: counts.cancellations, urgent: true },
       ],
     },
     {
       id: 'warehouse',
-      label: 'Warehouse & Distribution',
+      label: 'Warehouse',
+      items: [
+        { id: 'locations', label: 'Godowns & Pincodes', icon: MapPin },
+        { id: 'inventory', label: 'Inventory & Transfers', icon: ArrowLeftRight },
+        { id: 'network_stock', label: 'Network Stock', icon: Boxes },
+        { id: 'catalog', label: 'Catalogue, Units & Rates', icon: Tag },
+      ],
+    },
+    {
+      id: 'distribution',
+      label: 'Distribution',
       items: [
         { id: 'truck_loads', label: 'Truck Loads & Dispatch', icon: Truck },
-        { id: 'network_stock', label: 'Network Stock', icon: Boxes },
-        { id: 'claims', label: 'Discrepancy & Claims', icon: AlertTriangle },
-        { id: 'locations', label: 'Godowns & Pincodes', icon: MapPin },
-        { id: 'inventory', label: 'Inventory & Transfers', icon: Boxes },
-        { id: 'catalog', label: 'Catalogue, Units & Rates', icon: Tags },
-        { id: 'delivery', label: 'Delivery Rules', icon: Truck },
+        { id: 'claims', label: 'Discrepancy & Claims', icon: ShieldAlert },
+        { id: 'delivery', label: 'Delivery Rules', icon: Route },
       ],
     },
     {
@@ -262,7 +278,7 @@ export default function App() {
       label: 'Customers & Support',
       items: [
         { id: 'customers', label: 'All Customers', icon: Users },
-        { id: 'complaints', label: 'Complaints', icon: AlertTriangle, badge: counts.complaints, urgent: true },
+        { id: 'complaints', label: 'Complaints', icon: MessageSquareWarning, badge: counts.complaints, urgent: true },
       ],
     },
     {
@@ -270,6 +286,7 @@ export default function App() {
       label: 'Governance',
       items: [
         { id: 'admins', label: 'Admin Accounts', icon: UserCog },
+        { id: 'staff', label: 'Staff Accounts', icon: IdCard },
         { id: 'audit', label: 'Global Audit Logs', icon: ShieldCheck },
       ],
     },
@@ -475,8 +492,18 @@ export default function App() {
               alertsOnly
             />
           )}
-          {tab === 'locations' && <LocationsPage token={token} refreshSignal={refreshSignal} />}
+          {tab === 'locations' && (
+            <LocationsPage
+              token={token}
+              refreshSignal={refreshSignal}
+              onOpenStaffForHub={(locId) => {
+                setLocationFilter(locId);
+                setTab('staff');
+              }}
+            />
+          )}
           {tab === 'admins' && <AdminsPage token={token} refreshSignal={refreshSignal} />}
+          {tab === 'staff' && <StaffAccountsPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
           {tab === 'customers' && <GlobalCustomersPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
           {tab === 'inventory' && <GlobalInventoryPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
           {tab === 'catalog' && <GlobalCatalogPage token={token} refreshSignal={refreshSignal} locationFilter={locationFilter} />}
