@@ -36,7 +36,6 @@ export function DiscrepancyClaimsPage({
 
   const [search, setSearch] = useState('');
   const [statusTab, setStatusTab] = useState<'ALL' | 'STOCK_PENDING' | 'CLAIM_OPEN' | 'PAYOUT_HOLD' | 'RESOLVED'>('ALL');
-  const [localGodown, setLocalGodown] = useState('');
   const [claimTypeFilter, setClaimTypeFilter] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
@@ -57,7 +56,7 @@ export function DiscrepancyClaimsPage({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const effectiveGodown = locationFilter || localGodown;
+  const effectiveGodown = locationFilter;
 
   const load = useCallback(async () => {
     try {
@@ -253,14 +252,6 @@ export function DiscrepancyClaimsPage({
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          {!locationFilter && (
-            <select className="select" style={{ width: 'auto', minWidth: 165 }} value={localGodown} onChange={(e) => setLocalGodown(e.target.value)}>
-              <option value="">All Godowns</option>
-              <option value="loc_kolkata">Kolkata Central</option>
-              <option value="loc_howrah">Howrah Hub</option>
-              <option value="loc_n24p">North 24 Parganas</option>
-            </select>
-          )}
           <select className="select" style={{ width: 'auto', minWidth: 185 }} value={claimTypeFilter} onChange={(e) => setClaimTypeFilter(e.target.value)}>
             <option value="">All Claim Types</option>
             <option value="SUPPLIER_CREDIT_NOTE">Supplier Credit Note</option>

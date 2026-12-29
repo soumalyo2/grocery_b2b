@@ -36,7 +36,6 @@ export function GlobalInventoryPage({
 }) {
   const [items, setItems] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
-  const [localLocationId, setLocalLocationId] = useState(alertsOnly ? '' : 'loc_kolkata');
   const [search, setSearch] = useState('');
   const [alertFilter, setAlertFilter] = useState<'ALL' | 'OOS' | 'LOW'>('ALL');
   const [lowStockOnly, setLowStockOnly] = useState(alertsOnly);
@@ -61,7 +60,7 @@ export function GlobalInventoryPage({
   const [transferErr, setTransferErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const effectiveLoc = alertsOnly ? '' : locationFilter || localLocationId;
+  const effectiveLoc = alertsOnly ? '' : locationFilter;
 
   useEffect(() => {
     setLowStockOnly(alertsOnly);
@@ -258,15 +257,6 @@ export function GlobalInventoryPage({
           />
         </div>
 
-        {!alertsOnly && !locationFilter && (
-          <select className="select" style={{ width: 'auto', minWidth: 175 }} value={localLocationId} onChange={(e) => setLocalLocationId(e.target.value)}>
-            <option value="">All Godowns</option>
-            {ALL_HUBS.map((h) => (
-              <option key={h.id} value={h.id}>{h.name}</option>
-            ))}
-          </select>
-        )}
-
         {alertsOnly ? (
           <div style={{ display: 'flex', gap: 6 }}>
             {[
@@ -303,6 +293,7 @@ export function GlobalInventoryPage({
                 <th>Sales Unit</th>
                 <th className="num-col">Rate</th>
                 <th className="num-col">Available</th>
+                {alertsOnly && <th className="num-col">Min Threshold</th>}
                 <th className="num-col">Reserved</th>
                 <th className="num-col">Action</th>
               </tr>
@@ -336,6 +327,11 @@ export function GlobalInventoryPage({
                         {formatUnitQty(avail, item.salesUnit)}
                       </span>
                     </td>
+                    {alertsOnly && (
+                      <td className="num-col" style={{ color: 'var(--pos-muted)' }}>
+                        {formatUnitQty(item.lowStockThreshold ?? 15, item.salesUnit)}
+                      </td>
+                    )}
                     <td className="num-col" style={{ color: item.reservedSalesQty > 0 ? 'var(--pos-ochre)' : 'var(--pos-muted)', fontWeight: item.reservedSalesQty > 0 ? 700 : 500 }}>
                       {formatUnitQty(item.reservedSalesQty || 0, item.salesUnit)}
                     </td>
@@ -387,7 +383,27 @@ export function GlobalInventoryPage({
         size="lg"
         title={`Update Stock — ${adjustTarget?.name || ''}`}
         codeBadge={adjustTarget?.sku}
-        subtitle={adjustTarget ? `${adjustTarget.locationName} · ${adjustTarget.salesUnit}` : undefined}
+        subtitle={
+          adjustTarget
+            ? `${adjustTarget.locationName} · ${adjustTarget.salesUnit} (${formatBaseQty(adjustTarget.conversionFactorMillis, adjustTarget.baseUnit)})`
+            : undefined
+        }
+        footerLeft={
+          adjustTarget && (
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ color: 'var(--pos-due)', borderColor: 'rgba(180,67,50,0.35)' }}
+              onClick={() => {
+                setAdjustMode('EXACT');
+                setAdjustQty('0');
+                if (!adjustReason) setAdjustReason('Stock cleared to zero');
+              }}
+            >
+              Clear Stock (Set to 0)
+            </button>
+          )
+        }
         footerRight={
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-outline" onClick={() => setAdjustTarget(null)}>Cancel</button>
@@ -456,6 +472,13 @@ export function GlobalInventoryPage({
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>Reason *</label>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                    {['Cycle count', 'Damaged write-off', 'Supplier return'].map((chip) => (
+                      <button key={chip} type="button" className="period-pill" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={() => setAdjustReason(chip)}>
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     className="input"
                     placeholder="e.g., Physical cycle count correction"
@@ -550,7 +573,7 @@ export function GlobalCatalogPage({
   const [overview, setOverview] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
-  const [localLocationId, setLocalLocationId] = useState('loc_kolkata');
+  const [localLocationId] = useState('loc_kolkata');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ENABLED' | 'DISABLED'>('ALL');
@@ -614,7 +637,7 @@ export function GlobalCatalogPage({
 
   const hubMap = useMemo(() => {
     const m = new Map<string, any[]>();
-    overview.forEach((p: any) => m.set(p.id, p.hubs || []));
+    overview.forEach((p: any) => m.set(p.id, p.assignedHubs || p.hubs || []));
     return m;
   }, [overview]);
 
@@ -799,13 +822,6 @@ export function GlobalCatalogPage({
       />
 
       <div className="card" style={{ padding: '12px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        {!locationFilter && (
-          <select className="select" style={{ width: 'auto', minWidth: 165 }} value={localLocationId} onChange={(e) => setLocalLocationId(e.target.value)}>
-            {ALL_HUBS.map((h) => (
-              <option key={h.id} value={h.id}>{h.name}</option>
-            ))}
-          </select>
-        )}
         <input
           className="input"
           style={{ flex: '1 1 200px' }}
@@ -882,7 +898,7 @@ export function GlobalCatalogPage({
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
                           {hubs.map((h: any) => (
                             <span key={h.locationId} className="pill" style={{ fontSize: 10 }}>
-                              {h.locationCode}
+                              {h.code || h.locationCode}
                             </span>
                           ))}
                           {!isAll && (

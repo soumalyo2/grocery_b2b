@@ -364,7 +364,7 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
-            {tab !== 'network_stock' && tab !== 'locations' && (
+            {!['network_stock', 'locations', 'delivery'].includes(tab) && (
               <select
                 className="select"
                 style={{ width: 'auto', minWidth: 168, padding: '5px 30px 5px 10px', fontSize: 12 }}

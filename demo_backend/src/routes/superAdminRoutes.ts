@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/auth';
+import { getDb } from '../database/db';
 import {
   assignLocationToBranch,
   assignUserBranch,
@@ -37,6 +38,7 @@ import {
   addServiceablePincode,
   listDeliveryRules,
   listServiceablePincodes,
+  removeServiceablePincode,
   updateDeliveryRule,
 } from '../services/addressAndDeliveryService';
 import { getOperationalInvoice, listBookings, overrideBookingDecision } from '../services/bookingService';
@@ -214,6 +216,15 @@ superAdminRouter.post('/pincodes', (req, res, next) => {
   }
 });
 
+superAdminRouter.delete('/pincodes/:id', (req, res, next) => {
+  try {
+    removeServiceablePincode(req.params.id, req.user!.id);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 superAdminRouter.get('/delivery-rules', (_req, res) => {
   res.json({ rules: listDeliveryRules() });
 });
@@ -261,11 +272,40 @@ superAdminRouter.post('/admins/:id/reset-password', (req, res, next) => {
 
 superAdminRouter.get('/customers', (req, res) => {
   const search = typeof req.query.search === 'string' ? req.query.search : undefined;
-  res.json({ customers: listCustomers({ search }) });
+  const locationId = typeof req.query.locationId === 'string' && req.query.locationId ? req.query.locationId : null;
+  res.json({ customers: listCustomers({ search, locationId }) });
 });
 
 superAdminRouter.get('/customers/:customerId/bookings', (req, res) => {
-  res.json({ bookings: listBookings({ customerId: req.params.customerId }) });
+  const appBookings = listBookings({ customerId: req.params.customerId });
+  const db = getDb();
+  const invRows = db
+    .prepare(`
+      SELECT i.*, l.name AS godown_name
+      FROM invoices i
+      LEFT JOIN locations l ON l.id = i.godown_id
+      WHERE i.customer_id = ?
+      ORDER BY i.created_at DESC
+    `)
+    .all(req.params.customerId) as any[];
+  const mappedInvoices = invRows.map((inv) => ({
+    id: inv.id,
+    bookingNumber: inv.invoice_number,
+    orderType: inv.order_type || 'WALK_IN',
+    locationId: inv.godown_id,
+    locationName: inv.godown_name || 'Hub',
+    grandTotalPaise: inv.total_amount_paise ?? 0,
+    paidAmountPaise: inv.paid_amount_paise ?? 0,
+    dueAmountPaise: inv.due_amount_paise ?? 0,
+    status: (inv.due_amount_paise ?? 0) === 0 ? 'DELIVERED' : 'ACCEPTED',
+    paymentStatus: (inv.due_amount_paise ?? 0) === 0 ? 'PAID' : (inv.paid_amount_paise ?? 0) > 0 ? 'PARTIAL' : 'UNPAID',
+    createdAt: inv.created_at,
+    source: 'INVOICE',
+  }));
+  const combined = [...appBookings.map((b: any) => ({ ...b, source: 'BOOKING' })), ...mappedInvoices].sort(
+    (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+  res.json({ bookings: combined });
 });
 
 superAdminRouter.post('/customers/:customerId/reset-password', (req, res, next) => {

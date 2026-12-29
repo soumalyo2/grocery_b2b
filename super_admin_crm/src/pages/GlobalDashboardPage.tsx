@@ -148,15 +148,21 @@ export function GlobalDashboardPage({
 
   const hasTableFilter = Boolean(activeKpiFilter || selectedDay || period !== 'ALL' || search.trim());
 
+  const closedCount = (metrics.rejectedBookings || 0) + (metrics.cancelledBookings || 0);
+  const closedValuePaise = Math.max(
+    0,
+    (metrics.totalBookingValuePaise ?? metrics.activeBookingValuePaise ?? 0) - (metrics.activeBookingValuePaise ?? 0)
+  );
+
   return (
-    <div style={{ display: 'grid', gap: 14 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
       <ZoneHeader
         icon={Globe}
         title="Global Ecosystem Overview"
         subtitle={
           locationFilter
             ? `Scoped to ${hubShare.find((h: any) => h.locationId === locationFilter)?.locationName || 'Selected Hub'} · Period: ${period}`
-            : `All 3 Godowns · ${metrics.totalBookings} total bookings · Active Value: ${fmtInrPaise(metrics.activeBookingValuePaise)}`
+            : `All 3 Godowns · ${metrics.totalBookings} total bookings · Active Value: ${fmtInrPaise(metrics.activeBookingValuePaise)} (excl. ${closedCount} closed: ${fmtInrPaise(closedValuePaise)})`
         }
         actions={
           <>
@@ -189,22 +195,22 @@ export function GlobalDashboardPage({
         }
       />
 
-      {/* Primary KPI Strip */}
-      <div className="kpi-grid-5">
+      {/* Row 1 — Business & Financial Health (4-Column Symmetric Grid) */}
+      <div className="kpi-grid-4">
         <KpiCard
           label="Total Customers"
           value={metrics.totalCustomers}
           icon={Users}
-          sublabel="Registered B2B shops"
-          actionLabel="Open directory →"
+          sublabel="Active B2B shops"
+          actionLabel="Open directory"
           onClick={() => onNavigate('customers')}
         />
         <KpiCard
           label="Total Bookings"
           value={metrics.totalBookings}
           icon={ShoppingBag}
-          sublabel={`${metrics.acceptedBookings} active · ${metrics.deliveredBookings} delivered · ${(metrics.rejectedBookings || 0) + (metrics.cancelledBookings || 0)} closed`}
-          actionLabel={hasTableFilter ? 'Reset filters' : 'View all →'}
+          sublabel={`${metrics.pendingBookings} pending · ${metrics.acceptedBookings} active · ${metrics.deliveredBookings} delivered · ${closedCount} closed`}
+          actionLabel={hasTableFilter ? 'Reset filters' : 'View all'}
           onClick={() => {
             if (hasTableFilter) {
               setActiveKpiFilter(null);
@@ -217,22 +223,35 @@ export function GlobalDashboardPage({
           }}
         />
         <KpiCard
-          label="Pending Review"
-          value={metrics.pendingBookings}
-          icon={Clock}
-          valueColor="var(--pos-ochre)"
-          sublabel="Awaiting hub acceptance"
-          actionLabel={activeKpiFilter === 'PENDING' ? 'Clear filter' : 'Filter table'}
-          active={activeKpiFilter === 'PENDING'}
-          onClick={() => setActiveKpiFilter((prev) => (prev === 'PENDING' ? null : 'PENDING'))}
-        />
-        <KpiCard
           label="Inventory Value"
           value={fmtInrPaise(metrics.inventoryValuePaise)}
           icon={Boxes}
-          sublabel={`${metrics.totalSkus} enabled godown SKUs`}
-          actionLabel="Manage stock →"
-          onClick={() => onNavigate('inventory')}
+          sublabel={`${metrics.totalSkus} active SKUs across ${hubShare.length || 3} hubs`}
+          actionLabel="Manage stock"
+          onClick={() => onNavigate('network_stock')}
+        />
+        <KpiCard
+          label="Total Pending Dues"
+          value={fmtInrPaise(metrics.totalPendingDuesPaise ?? 0)}
+          icon={Banknote}
+          valueColor={(metrics.totalPendingDuesPaise ?? 0) > 0 ? 'var(--pos-due)' : 'var(--pos-sage)'}
+          sublabel="Across all active B2B accounts"
+          actionLabel="View due accounts"
+          onClick={() => onNavigate('customers')}
+        />
+      </div>
+
+      {/* Row 2 — Live Operations & Action Queue (4-Column Symmetric Grid) */}
+      <div className="kpi-grid-4">
+        <KpiCard
+          label="Pending Review"
+          value={metrics.pendingBookings}
+          icon={Clock}
+          valueColor={metrics.pendingBookings > 0 ? 'var(--pos-ochre)' : 'var(--pos-sage)'}
+          sublabel="Awaiting hub acceptance"
+          actionLabel={activeKpiFilter === 'PENDING' ? 'Clear filter' : 'Review queue'}
+          active={activeKpiFilter === 'PENDING'}
+          onClick={() => setActiveKpiFilter((prev) => (prev === 'PENDING' ? null : 'PENDING'))}
         />
         <KpiCard
           label="Low Stock Alerts"
@@ -240,56 +259,27 @@ export function GlobalDashboardPage({
           icon={AlertTriangle}
           valueColor={metrics.lowStockCount > 0 ? 'var(--pos-due)' : 'var(--pos-sage)'}
           sublabel="Requires replenishment"
-          actionLabel="View alerts →"
+          actionLabel="View alerts"
           onClick={() => onNavigate('stock_conflicts')}
         />
-      </div>
-
-      {/* Network Distribution & Credit KPIs */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
-        <button
-          type="button"
-          className="kpi-card"
-          style={{ textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+        <KpiCard
+          label="In Transit Trucks"
+          value={metrics.inTransitTrucks ?? 0}
+          icon={Truck}
+          valueColor={(metrics.inTransitTrucks ?? 0) > 0 ? 'var(--pos-steel)' : 'var(--pos-charcoal)'}
+          sublabel="Active split-delivery dispatches"
+          actionLabel="Track trucks"
           onClick={() => onNavigate('truck_loads')}
-        >
-          <div>
-            <div className="kpi-label">In Transit Trucks</div>
-            <div className="kpi-value">{metrics.inTransitTrucks ?? 0}</div>
-            <div className="kpi-sub">Active split-delivery dispatches</div>
-          </div>
-          <Truck size={20} color="var(--pos-steel)" />
-        </button>
-        <button
-          type="button"
-          className="kpi-card"
-          style={{ textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+        />
+        <KpiCard
+          label="Open Discrepancies"
+          value={metrics.openDiscrepancies ?? 0}
+          icon={AlertTriangle}
+          valueColor={(metrics.openDiscrepancies ?? 0) > 0 ? 'var(--pos-due)' : 'var(--pos-sage)'}
+          sublabel="Shortage, damage & recount tasks"
+          actionLabel="Review claims"
           onClick={() => onNavigate('claims')}
-        >
-          <div>
-            <div className="kpi-label">Open Discrepancies / Claims</div>
-            <div className="kpi-value" style={{ color: (metrics.openDiscrepancies ?? 0) > 0 ? 'var(--pos-due)' : 'var(--pos-sage)' }}>
-              {metrics.openDiscrepancies ?? 0}
-            </div>
-            <div className="kpi-sub">Shortage, damage & recount tasks</div>
-          </div>
-          <AlertTriangle size={20} color={(metrics.openDiscrepancies ?? 0) > 0 ? 'var(--pos-due)' : 'var(--pos-sage)'} />
-        </button>
-        <button
-          type="button"
-          className="kpi-card"
-          style={{ textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-          onClick={() => onNavigate('customers')}
-        >
-          <div>
-            <div className="kpi-label">Total Pending Dues (₹)</div>
-            <div className="kpi-value" style={{ color: (metrics.totalPendingDuesPaise ?? 0) > 0 ? 'var(--pos-due)' : 'var(--pos-sage)' }}>
-              {fmtInrPaise(metrics.totalPendingDuesPaise ?? 0)}
-            </div>
-            <div className="kpi-sub">Across all registered B2B accounts</div>
-          </div>
-          <Banknote size={20} color="var(--pos-ochre)" />
-        </button>
+        />
       </div>
 
       {/* Charts & Triage */}

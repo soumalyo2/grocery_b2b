@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, MapPin, Plus, ShieldCheck, UserCog } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, MapPin, Plus, ShieldCheck, UserCog, X } from 'lucide-react';
 import { crmApi } from '../services/api';
 import { ModalCard } from '../components/ModalCard';
 import { TablePagination } from '../components/TablePagination';
@@ -186,6 +186,19 @@ export function LocationsPage({ token, refreshSignal }: { token: string; refresh
                       >
                         {(outOfRange || dupCount) && <AlertTriangle size={11} />}
                         {p.pincode}
+                        {p.id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await crmApi.deletePincode(token, p.id);
+                              load();
+                            }}
+                            style={{ border: 'none', background: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', padding: 0, marginLeft: 2 }}
+                            title={`Remove pincode ${p.pincode}`}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
                       </span>
                     );
                   })}
@@ -204,7 +217,7 @@ export function LocationsPage({ token, refreshSignal }: { token: string; refresh
                 <option value="">Unassigned Branch</option>
                 {branches.map((br) => (
                   <option key={br.id} value={br.id}>
-                    Branch: {br.name}
+                    {br.name}
                   </option>
                 ))}
               </select>
@@ -631,33 +644,51 @@ export function AdminsPage({ token, refreshSignal }: { token: string; refreshSig
       </ModalCard>
 
       {/* Deactivate / Activate Confirmation ModalCard */}
-      <ModalCard
-        open={Boolean(toggleTarget)}
-        onClose={() => setToggleTarget(null)}
-        size="sm"
-        title={toggleTarget?.isActive ? `Deactivate ${stripNameSuffix(toggleTarget?.name)}?` : `Activate ${stripNameSuffix(toggleTarget?.name)}?`}
-        codeBadge={toggleTarget?.adminCode}
-        subtitle={`Assigned Hub: ${toggleTarget?.locationName || toggleTarget?.locationId}`}
-        footerRight={
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-outline" onClick={() => setToggleTarget(null)}>Cancel</button>
-            <button
-              type="button"
-              className={`btn ${toggleTarget?.isActive ? 'btn-danger' : 'btn-primary'}`}
-              onClick={() => void confirmToggleActive()}
-            >
-              {toggleTarget?.isActive ? 'Confirm Deactivate' : 'Confirm Activate'}
-            </button>
-          </div>
-        }
-      >
-        {actionError && <div className="field-error">{actionError}</div>}
-        <div style={{ fontSize: 13, color: 'var(--pos-muted)' }}>
-          {toggleTarget?.isActive
-            ? 'Revokes all active sessions for this Hub Admin. Blocked if they are the only active Hub Admin for their godown.'
-            : 'Restores login access for this Hub Admin.'}
-        </div>
-      </ModalCard>
+      {(() => {
+        const isBlockedLastAdmin = Boolean(
+          toggleTarget?.isActive &&
+            admins.filter((a) => a.locationId === toggleTarget.locationId && a.isActive && a.id !== toggleTarget.id).length === 0
+        );
+        return (
+          <ModalCard
+            open={Boolean(toggleTarget)}
+            onClose={() => setToggleTarget(null)}
+            size="sm"
+            title={toggleTarget?.isActive ? `Deactivate ${stripNameSuffix(toggleTarget?.name)}?` : `Activate ${stripNameSuffix(toggleTarget?.name)}?`}
+            codeBadge={toggleTarget?.adminCode}
+            subtitle={`Assigned Hub: ${toggleTarget?.locationName || toggleTarget?.locationId}`}
+            footerRight={
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-outline" onClick={() => setToggleTarget(null)}>
+                  {isBlockedLastAdmin ? 'Close' : 'Cancel'}
+                </button>
+                {!isBlockedLastAdmin && (
+                  <button
+                    type="button"
+                    className={`btn ${toggleTarget?.isActive ? 'btn-danger' : 'btn-primary'}`}
+                    onClick={() => void confirmToggleActive()}
+                  >
+                    {toggleTarget?.isActive ? 'Confirm Deactivate' : 'Confirm Activate'}
+                  </button>
+                )}
+              </div>
+            }
+          >
+            {actionError && <div className="field-error">{actionError}</div>}
+            {isBlockedLastAdmin ? (
+              <div className="modal-section-card" style={{ borderColor: 'var(--pos-due)', color: 'var(--pos-due)', fontSize: 13, fontWeight: 600 }}>
+                Cannot deactivate the only active Hub Admin for this godown. Assign another active Hub Admin to {toggleTarget?.locationName} first.
+              </div>
+            ) : (
+              <div style={{ fontSize: 13, color: 'var(--pos-muted)' }}>
+                {toggleTarget?.isActive
+                  ? 'Revokes all active sessions for this Hub Admin.'
+                  : 'Restores login access for this Hub Admin.'}
+              </div>
+            )}
+          </ModalCard>
+        );
+      })()}
     </div>
   );
 }

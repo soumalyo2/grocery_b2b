@@ -185,7 +185,7 @@ export function DeliveryRulesPage({ token, refreshSignal }: { token: string; ref
         footerRight={
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-outline" onClick={() => setEditing(null)}>Cancel</button>
-            <button type="submit" form="delivery-rule-form" className="btn btn-primary">Save Rule</button>
+            <button type="submit" form="delivery-rule-form" className="btn btn-primary" disabled={auditReason.trim().length < 5}>Save Rule</button>
           </div>
         }
       >
@@ -387,14 +387,6 @@ export function ComplaintsOversightPage({
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        {!locationFilter && (
-          <select className="select" style={{ width: 'auto', minWidth: 165 }} value={localLocationId} onChange={(e) => setLocalLocationId(e.target.value)}>
-            <option value="">All Godowns</option>
-            <option value="loc_kolkata">Kolkata Central</option>
-            <option value="loc_howrah">Howrah Hub</option>
-            <option value="loc_n24p">North 24 Parganas</option>
-          </select>
-        )}
         <select className="select" style={{ width: 'auto', minWidth: 150 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
           <option value="">All Statuses</option>
           <option value="OPEN">Open</option>
@@ -677,14 +669,6 @@ export function GlobalAuditLogsPage({
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        {!locationFilter && (
-          <select className="select" style={{ width: 'auto', minWidth: 155 }} value={localLocationId} onChange={(e) => setLocalLocationId(e.target.value)}>
-            <option value="">All Godowns</option>
-            <option value="loc_kolkata">Kolkata Central</option>
-            <option value="loc_howrah">Howrah Hub</option>
-            <option value="loc_n24p">North 24 Parganas</option>
-          </select>
-        )}
         <select className="select" style={{ width: 'auto', minWidth: 145 }} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
           <option value="">All Roles</option>
           <option value="SUPER_ADMIN">Super Admin</option>

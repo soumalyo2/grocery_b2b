@@ -87,6 +87,24 @@ export function addServiceablePincode(
   return listServiceablePincodes().find((p) => p.id === id)!;
 }
 
+export function removeServiceablePincode(pincodeId: string, actorId: string): void {
+  const db = getDb();
+  const existing = db.prepare('SELECT * FROM serviceable_pincodes WHERE id = ?').get(pincodeId) as any;
+  if (!existing) throw new AppError(404, 'Pincode not found');
+  db.transaction(() => {
+    db.prepare('DELETE FROM serviceable_pincodes WHERE id = ?').run(pincodeId);
+    recordAudit({
+      actorId,
+      actorRole: 'SUPER_ADMIN',
+      locationId: existing.location_id,
+      action: 'PINCODE_REMOVED',
+      entityType: 'PINCODE',
+      entityId: pincodeId,
+      details: { pincode: existing.pincode, areaName: existing.area_name },
+    });
+  })();
+}
+
 export function listCustomerAddresses(customerId: string): CustomerAddressDto[] {
   const db = getDb();
   const rows = db

@@ -37,6 +37,8 @@ export const crmApi = {
   getPincodes: (token: string) => apiFetch<{ pincodes: any[] }>('/api/super-admin/pincodes', {}, token),
   addPincode: (token: string, payload: { pincode: string; areaName: string; locationId: string; extraChargePaise: number }) =>
     apiFetch('/api/super-admin/pincodes', { method: 'POST', body: JSON.stringify(payload) }, token),
+  deletePincode: (token: string, pincodeId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/super-admin/pincodes/${pincodeId}`, { method: 'DELETE' }, token),
 
   getDeliveryRules: (token: string) => apiFetch<{ rules: any[] }>('/api/super-admin/delivery-rules', {}, token),
   updateDeliveryRule: (token: string, locationId: string, payload: any) =>

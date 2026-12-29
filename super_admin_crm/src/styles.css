@@ -569,3 +569,282 @@ tbody tr:hover { background: rgba(75, 107, 136, 0.04); }
   padding: 14px 16px;
   min-width: 0;
 }
+
+
+/* Sidebar Collapsible Group Header (Transparent, Muted Uppercase — No White Box) */
+.nav-group-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: transparent;
+  border: none;
+  color: var(--sidebar-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color 140ms ease, background 140ms ease;
+}
+.nav-group-btn:hover {
+  color: var(--sidebar-text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* Zone Header (Inline Icon + Title on Left, Actions on Right) */
+.zone-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.zone-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.zone-icon-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--pos-navy);
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.zone-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--pos-charcoal);
+  letter-spacing: -0.02em;
+  margin: 0;
+  line-height: 1.25;
+}
+.zone-subtitle {
+  font-size: 12.5px;
+  color: var(--pos-muted);
+  margin: 2px 0 0;
+}
+.zone-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Explicit Multi-Column KPI Grids (100% Width, Left-Aligned Value + Top-Right Icon) */
+.kpi-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.kpi-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.kpi-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1199px) {
+  .kpi-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  .kpi-grid-5, .kpi-grid-4, .kpi-grid-3 { grid-template-columns: 1fr; }
+}
+
+.kpi-card {
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+.kpi-card:hover { border-color: var(--pos-steel); }
+.kpi-card-active {
+  border-color: var(--pos-navy);
+  box-shadow: 0 0 0 2px rgba(26, 46, 64, 0.14);
+}
+.kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.kpi-icon-pill {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--bg-inset);
+  color: var(--pos-steel);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.kpi-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--pos-charcoal);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.kpi-link {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--pos-steel);
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+/* Segmented Pills & Filter Chips */
+.period-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.period-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--pos-border);
+  background: var(--pos-surface);
+  color: var(--pos-charcoal);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.period-pill:hover {
+  background: var(--bg-inset);
+  border-color: var(--pos-steel);
+}
+.period-pill.active {
+  background: var(--pos-navy);
+  color: #FFFFFF;
+  border-color: var(--pos-navy);
+}
+
+/* Charts, Filter Card, Ledger Card & Triage Rows */
+.charts-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 1180px) {
+  .charts-grid-3 { grid-template-columns: 1fr; }
+}
+
+.raised-card {
+  background: var(--pos-surface);
+  border: 1px solid var(--pos-border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow-raised);
+  min-width: 0;
+}
+
+.filter-card {
+  background: var(--pos-surface);
+  border: 1px solid var(--pos-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ledger-card {
+  background: var(--pos-surface);
+  border: 1px solid var(--pos-border);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow-raised);
+}
+.ledger-header {
+  padding: 14px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--pos-border);
+  background: var(--pos-surface);
+}
+.ledger-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--pos-charcoal);
+}
+.record-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  color: var(--pos-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.triage-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--pos-border);
+  background: var(--pos-bg);
+  color: var(--pos-charcoal);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.triage-row:hover {
+  border-color: var(--pos-steel);
+  background: var(--bg-inset);
+}
+
+.empty-state {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--pos-muted);
+  font-size: 13px;
+}
+
+.skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background: var(--bg-inset);
+}
+
+/* Match text-align: right on BOTH th and td for numeric columns */
+th.num-col, td.num-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.clickable-row {
+  cursor: pointer;
+}

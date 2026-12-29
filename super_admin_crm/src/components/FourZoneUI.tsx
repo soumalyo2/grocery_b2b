@@ -63,7 +63,11 @@ export function KpiCard({
         {value}
       </div>
       {sublabel && <div className="kpi-sub">{sublabel}</div>}
-      {actionLabel && <div className="kpi-link">{actionLabel} →</div>}
+      {actionLabel && (
+        <div className="kpi-link">
+          {actionLabel.includes('→') ? actionLabel : `${actionLabel} →`}
+        </div>
+      )}
     </button>
   );
 }

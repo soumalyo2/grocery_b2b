@@ -152,6 +152,11 @@ export function listComplaints(filters: {
   return rows.map((r) => {
     const msgs = msgMap.get(r.id) || [];
     const lastAdmin = [...msgs].reverse().find((m) => m.senderRole !== 'CUSTOMER');
+    const rawLatest = lastAdmin?.message || r.resolution_notes || null;
+    const isResolvedMismatch =
+      r.status === 'RESOLVED' && rawLatest && /under review/i.test(rawLatest);
+    const normalizedLatest = (isResolvedMismatch ? r.resolution_notes || 'Marked Resolved' : rawLatest)
+      ?.replace(/\b(Godown Admin|godown admin|hub admin)\b/g, 'Hub Admin') ?? null;
     return {
       id: r.id,
       ticketNo: r.ticket_no || `CMP-${String(r.id).slice(0, 8).toUpperCase()}`,
@@ -168,7 +173,7 @@ export function listComplaints(filters: {
       attachmentNote: r.attachment_note,
       status: r.status,
       resolutionNotes: r.resolution_notes,
-      latestAdminResponse: lastAdmin?.message || r.resolution_notes || null,
+      latestAdminResponse: normalizedLatest,
       messages: msgs,
       createdAt: r.created_at,
       updatedAt: r.updated_at,

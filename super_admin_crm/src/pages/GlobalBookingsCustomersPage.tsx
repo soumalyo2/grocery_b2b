@@ -52,7 +52,7 @@ export function GlobalBookingsPage({
   const [printingKey, setPrintingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const effectiveLoc = locationFilter || localLocationId;
+  const effectiveLoc = locationFilter;
 
   useEffect(() => {
     setStatus(cancellationsMode ? 'CANCELLATION_REQUESTED' : '');
@@ -337,7 +337,7 @@ export function GlobalBookingsPage({
                           <td><span className={`pill ${meta.badgeClass}`}>{meta.label}</span></td>
                           <td>
                             <button type="button" className="btn btn-outline" onClick={() => setSelected(b)}>
-                              Review
+                              {b.status === 'CANCELLATION_REQUESTED' ? 'Review' : 'View'}
                             </button>
                           </td>
                         </tr>
@@ -511,14 +511,14 @@ export function GlobalBookingsPage({
                 onChange={(e) => setOverrideReason(e.target.value)}
               />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-primary" onClick={() => void handleOverride('ACCEPTED')}>
+                <button type="button" className="btn btn-primary" disabled={overrideReason.trim().length < 5} onClick={() => void handleOverride('ACCEPTED')}>
                   {cancellationsMode ? 'Reject Request (Keep Active)' : 'Override Accepted'}
                 </button>
-                <button type="button" className="btn btn-danger" onClick={() => void handleOverride('CANCELLED')}>
+                <button type="button" className="btn btn-danger" disabled={overrideReason.trim().length < 5} onClick={() => void handleOverride('CANCELLED')}>
                   {cancellationsMode ? 'Approve Cancellation' : 'Override Cancelled'}
                 </button>
                 {!cancellationsMode && (
-                  <button type="button" className="btn btn-outline" onClick={() => void handleOverride('REJECTED')}>
+                  <button type="button" className="btn btn-outline" disabled={overrideReason.trim().length < 5} onClick={() => void handleOverride('REJECTED')}>
                     Override Rejected
                   </button>
                 )}
@@ -576,7 +576,7 @@ export function GlobalCustomersPage({
   const [billingSaving, setBillingSaving] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
 
-  const effectiveLoc = locationFilter || localLocationId;
+  const effectiveLoc = locationFilter;
 
   const loadCustomers = useCallback(() => {
     crmApi.getCustomers(token, search, effectiveLoc || undefined).then((r) => setCustomers(r.customers || []));
@@ -766,14 +766,6 @@ export function GlobalCustomersPage({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {!locationFilter && (
-          <select className="select" style={{ width: 'auto', minWidth: 165 }} value={localLocationId} onChange={(e) => setLocalLocationId(e.target.value)}>
-            <option value="">All Godowns</option>
-            <option value="loc_kolkata">Kolkata Central</option>
-            <option value="loc_howrah">Howrah Hub</option>
-            <option value="loc_n24p">North 24 Parganas</option>
-          </select>
-        )}
         <select className="select" style={{ width: 'auto', minWidth: 155 }} value={accountTypeFilter} onChange={(e) => setAccountTypeFilter(e.target.value)}>
           <option value="">All Account Types</option>
           <option value="WALKIN_CASH">Walk-In Cash</option>
@@ -895,21 +887,27 @@ export function GlobalCustomersPage({
         subtitle={selected ? `${selected.ownerName || 'Owner'} · ${selected.phone} · ${selected.locationName || 'Unassigned Hub'}` : undefined}
         footerLeft={
           selected && (
-            <button
-              type="button"
-              className="btn btn-outline"
-              style={{ color: 'var(--pos-due)', borderColor: 'rgba(180,67,50,0.35)' }}
-              disabled={(selected.currentDuePaise || 0) > 0}
-              title={(selected.currentDuePaise || 0) > 0 ? 'Settle pending due before archiving' : 'Archive customer'}
-              onClick={() => {
-                setDelTarget(selected);
-                setDelConfirmText('');
-                setDelReason('');
-                setDelError(null);
-              }}
-            >
-              <Trash2 size={14} /> Archive Customer
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ color: 'var(--pos-due)', borderColor: 'rgba(180,67,50,0.35)' }}
+                disabled={(selected.currentDuePaise || 0) > 0}
+                onClick={() => {
+                  setDelTarget(selected);
+                  setDelConfirmText('');
+                  setDelReason('');
+                  setDelError(null);
+                }}
+              >
+                <Trash2 size={14} /> Archive Customer
+              </button>
+              {(selected.currentDuePaise || 0) > 0 && (
+                <span style={{ fontSize: 11.5, color: 'var(--pos-muted)' }}>
+                  Clear {fmtInrPaise(selected.currentDuePaise)} due to archive
+                </span>
+              )}
+            </div>
           )
         }
         footerRight={

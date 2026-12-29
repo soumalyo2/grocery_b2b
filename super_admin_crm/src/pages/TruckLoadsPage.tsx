@@ -681,6 +681,7 @@ export function TruckLoadsPage({ token, refreshSignal }: { token: string; refres
         onClose={() => setDetailLoad(null)}
         size="xl"
         title={detailLoad ? `${detailLoad.truckLoadId} · ${detailLoad.vehicleNo}` : 'Truck Detail'}
+        codeBadge={detailLoad?.truckLoadId}
         statusPill={
           detailLoad ? (
             <span className={`pill ${(TRUCK_STATUS_META[detailLoad.status] || { badgeClass: 'badge-muted' }).badgeClass}`}>
@@ -721,57 +722,122 @@ export function TruckLoadsPage({ token, refreshSignal }: { token: string; refres
           </div>
         }
       >
+        {detailLoad && (
+          <div className="modal-section-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, fontSize: 12 }}>
+            <div><span style={{ color: 'var(--pos-muted)', display: 'block', fontSize: 10.5, fontWeight: 700 }}>DRIVER</span><strong>{detailLoad.driverName || '—'}</strong>{detailLoad.driverPhone ? ` · ${detailLoad.driverPhone}` : ''}</div>
+            <div><span style={{ color: 'var(--pos-muted)', display: 'block', fontSize: 10.5, fontWeight: 700 }}>ETA</span><strong className="tabular">{fmtDateIn(detailLoad.expectedArrivalDate)}</strong></div>
+            <div><span style={{ color: 'var(--pos-muted)', display: 'block', fontSize: 10.5, fontWeight: 700 }}>SUPPLIER INVOICE</span><strong className="mono-id">{detailLoad.supplierInvoiceNo || '—'}</strong></div>
+            <div><span style={{ color: 'var(--pos-muted)', display: 'block', fontSize: 10.5, fontWeight: 700 }}>E-WAY BILL</span><strong className="mono-id">{detailLoad.ewayBillNo || '—'}</strong></div>
+          </div>
+        )}
+
+        <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--pos-muted)', textTransform: 'uppercase' }}>
+          All Stop Allocations ({(detailLoad?.allocations || []).length})
+        </div>
+
         {(detailLoad?.allocations || []).map((a: any) => {
           const meta = TRUCK_STATUS_META[a.status] || { label: a.status, badgeClass: 'badge-muted' };
-          const inTransit = ['PLANNED', 'IN_TRANSIT', 'ARRIVED', 'UNLOADING', 'COUNTED_BY_STAFF', 'RECOUNT_REQUESTED'].includes(a.status)
+          const pendingQty = ['PLANNED', 'IN_TRANSIT', 'ARRIVED', 'UNLOADING', 'COUNTED_BY_STAFF', 'RECOUNT_REQUESTED'].includes(a.status)
             ? a.plannedQty ?? 0
             : 0;
+          const pendingLabel = a.status === 'ARRIVED' || a.status === 'UNLOADING' || a.status === 'COUNTED_BY_STAFF' ? 'Pending GRN' : 'In Transit';
           return (
-            <div key={a.id} className="modal-section-card" style={{ display: 'grid', gap: 6, fontSize: 12.5 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div key={a.id} className="modal-section-card" style={{ display: 'grid', gap: 8, fontSize: 12.5 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <strong>
                   {a.godownName} ({a.godownCode}) — <span className="mono-id">{a.sku}</span> {a.batchNo ? `(${a.batchNo})` : ''}
                 </strong>
-                <span className={`pill ${meta.badgeClass}`}>{meta.label}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {['PLANNED', 'IN_TRANSIT', 'ARRIVED'].includes(a.status) && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ fontSize: 11.5, padding: '4px 10px' }}
+                      onClick={() => {
+                        setReallocItem(a);
+                        setReallocFrom(a.godownId);
+                        setReallocTo(locations.find((l) => l.id !== a.godownId)?.id || '');
+                        setReallocQty('1');
+                        setReallocReason('');
+                      }}
+                    >
+                      <ArrowRightLeft size={13} /> Reallocate
+                    </button>
+                  )}
+                  <span className={`pill ${meta.badgeClass}`}>{meta.label}</span>
+                </div>
               </div>
-              <div className="tabular" style={{ color: 'var(--pos-muted)' }}>
-                Planned: <strong>{a.plannedQty}</strong> · Good: <strong>{a.approvedGoodQty ?? a.staffGoodQty ?? 0}</strong> · Damaged:{' '}
-                <strong>{a.approvedDamagedQty ?? a.staffDamagedQty ?? 0}</strong> · Shortage: <strong>{a.shortageQty ?? 0}</strong> · Excess:{' '}
-                <strong>{a.excessQty ?? 0}</strong> · In Transit: <strong>{inTransit}</strong>
+              <div className="tabular" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <span className="pill">Planned: {a.plannedQty}</span>
+                <span className="pill badge-active">Good: {a.approvedGoodQty ?? a.staffGoodQty ?? 0}</span>
+                <span className={`pill ${(a.approvedDamagedQty ?? a.staffDamagedQty ?? 0) > 0 ? 'badge-due' : ''}`}>
+                  Damaged: {a.approvedDamagedQty ?? a.staffDamagedQty ?? 0}
+                </span>
+                <span className="pill">Short: {a.shortageQty ?? 0}</span>
+                <span className="pill">Excess: {a.excessQty ?? 0}</span>
+                {pendingQty > 0 && <span className="pill badge-packed">{pendingLabel}: {pendingQty}</span>}
               </div>
-              {['PLANNED', 'IN_TRANSIT', 'ARRIVED'].includes(a.status) && (
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  style={{ justifySelf: 'start', fontSize: 11.5, padding: '4px 10px' }}
-                  onClick={() => {
-                    setReallocItem(a);
-                    setReallocFrom(a.godownId);
-                    setReallocTo(locations.find((l) => l.id !== a.godownId)?.id || '');
-                    setReallocQty('1');
-                    setReallocReason('');
-                  }}
-                >
-                  <ArrowRightLeft size={13} /> Reallocate Mid-Route
-                </button>
-              )}
             </div>
           );
         })}
+      </ModalCard>
 
+      {/* Nested Reallocate Mid-Route ModalCard */}
+      <ModalCard
+        open={Boolean(reallocItem)}
+        onClose={() => setReallocItem(null)}
+        size="sm"
+        title={`Reallocate ${reallocItem?.sku || ''} from ${reallocItem?.godownCode || ''}`}
+        subtitle={`Move planned/arrived stock mid-route to another active godown`}
+        footerRight={
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-outline" onClick={() => setReallocItem(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={async () => {
+                if (!reallocItem || !detailLoad) return;
+                try {
+                  await crmApi.reallocateTruckLoad(token, detailLoad.id, {
+                    truck_load_item_id: reallocItem.truckLoadItemId,
+                    from_godown_id: reallocFrom,
+                    to_godown_id: reallocTo,
+                    moved_qty: Number(reallocQty),
+                    reason: reallocReason,
+                  });
+                  setReallocItem(null);
+                  showToast('Reallocated stock across hubs');
+                  await openDetail(detailLoad.id);
+                } catch (e: any) {
+                  showToast(e?.message || 'Reallocation blocked', 'err');
+                }
+              }}
+            >
+              Confirm Reallocation
+            </button>
+          </div>
+        }
+      >
         {reallocItem && (
-          <div className="modal-section-card" style={{ display: 'grid', gap: 10, borderColor: 'var(--pos-navy)' }}>
-            <strong>Reallocate {reallocItem.sku} from {reallocItem.godownCode}</strong>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: 8 }}>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>Destination Godown *</label>
               <select className="select" value={reallocTo} onChange={(e) => setReallocTo(e.target.value)}>
                 {locations
                   .filter((l) => l.id !== reallocFrom)
                   .map((l) => (
                     <option key={l.id} value={l.id}>
-                      To: {l.name} ({l.code})
+                      {l.name} ({l.code})
                     </option>
                   ))}
               </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>
+                Qty to move (max {reallocItem.plannedQty}) *
+              </label>
               <input
                 className="input tabular"
                 type="number"
@@ -779,41 +845,16 @@ export function TruckLoadsPage({ token, refreshSignal }: { token: string; refres
                 max={reallocItem.plannedQty}
                 value={reallocQty}
                 onChange={(e) => setReallocQty(e.target.value)}
-                placeholder="Qty"
               />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>Audit Reason *</label>
               <input
                 className="input"
                 value={reallocReason}
                 onChange={(e) => setReallocReason(e.target.value)}
-                placeholder="Reallocation reason *"
+                placeholder="Reason for mid-route reallocation..."
               />
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={async () => {
-                  try {
-                    await crmApi.reallocateTruckLoad(token, detailLoad.id, {
-                      truck_load_item_id: reallocItem.truckLoadItemId,
-                      from_godown_id: reallocFrom,
-                      to_godown_id: reallocTo,
-                      moved_qty: Number(reallocQty),
-                      reason: reallocReason,
-                    });
-                    setReallocItem(null);
-                    showToast('Reallocated stock across hubs');
-                    await openDetail(detailLoad.id);
-                  } catch (e: any) {
-                    showToast(e?.message || 'Reallocation blocked', 'err');
-                  }
-                }}
-              >
-                Confirm Reallocation
-              </button>
-              <button type="button" className="btn btn-outline" onClick={() => setReallocItem(null)}>
-                Cancel
-              </button>
             </div>
           </div>
         )}

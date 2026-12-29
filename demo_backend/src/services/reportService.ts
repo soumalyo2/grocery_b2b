@@ -26,7 +26,13 @@ export function getDashboardMetrics(locationId?: string | null) {
 
   const totalCustomers = locationId
     ? (db.prepare('SELECT COUNT(DISTINCT customer_id) as cnt FROM bookings WHERE location_id = ?').get(locationId) as { cnt: number }).cnt
-    : (db.prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'CUSTOMER'").get() as { cnt: number }).cnt;
+    : (
+        db
+          .prepare(
+            "SELECT COUNT(*) as cnt FROM users u LEFT JOIN customers c ON c.user_id = u.id WHERE u.role = 'CUSTOMER' AND u.is_active = 1 AND COALESCE(c.is_archived, 0) = 0"
+          )
+          .get() as { cnt: number }
+      ).cnt;
 
   const invStats = db
     .prepare(`
