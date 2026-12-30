@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { API_URL, crmApi } from './services/api';
 import { ModalCard } from './components/ModalCard';
+import { Breadcrumbs } from './components/Breadcrumbs';
+import { ToastViewport, useToastManager } from './components/ToastViewport';
 import { BOOKING_STATUS_META, fmtInrPaise, stripNameSuffix } from './utils/formatters';
 import { LoginPage } from './pages/LoginPage';
 import { GlobalDashboardPage } from './pages/GlobalDashboardPage';
@@ -61,23 +63,10 @@ type Tab =
   | 'staff'
   | 'audit';
 
-const BREADCRUMBS: Record<Tab, string> = {
-  dashboard: 'Overview / Global Ecosystem',
-  truck_loads: 'Distribution / Truck Loads & Dispatch',
-  network_stock: 'Warehouse / Network Stock',
-  claims: 'Distribution / Discrepancy & Claims',
-  bookings: 'Orders & Fulfilment / All Bookings',
-  stock_conflicts: 'Orders & Fulfilment / Stock Alerts',
-  cancellations: 'Orders & Fulfilment / Cancellations',
-  locations: 'Warehouse / Godowns & Pincodes',
-  inventory: 'Warehouse / Inventory & Transfers',
-  catalog: 'Warehouse / Catalogue, Units & Rates',
-  delivery: 'Distribution / Delivery Rules',
-  customers: 'Customers & Support / All Customers',
-  complaints: 'Customers & Support / Complaints',
-  admins: 'Governance / Admin Accounts',
-  staff: 'Governance / Staff Accounts',
-  audit: 'Governance / Global Audit Logs',
+const LOCATION_NAMES: Record<string, string> = {
+  loc_kolkata: 'Kolkata Central',
+  loc_howrah: 'Howrah Hub',
+  loc_n24p: 'North 24 Parganas',
 };
 
 export default function App() {
@@ -107,6 +96,7 @@ export default function App() {
   const [quickQuery, setQuickQuery] = useState('');
   const [quickBookings, setQuickBookings] = useState<any[]>([]);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const toast = useToastManager();
 
   useEffect(() => {
     localStorage.setItem('crm_theme', themeMode);
@@ -137,12 +127,29 @@ export default function App() {
         cancellations: dash.metrics?.cancellationRequests || 0,
         complaints: comp.complaints.filter((c: any) => c.status !== 'RESOLVED').length,
       });
-      setRecentEvents(dash.recentLogs || []);
+      const logs = dash.recentLogs || [];
+      setRecentEvents(logs);
+      toast.ingestNotifications(
+        logs.map((ev: any) => ({
+          id: String(ev.id),
+          title: String(ev.action || 'Network Event').replace(/_/g, ' '),
+          message: `${stripNameSuffix(ev.actorName || 'System')} · ${ev.locationName || 'Global'}`,
+          tone: String(ev.action || '').includes('REJECT') || String(ev.action || '').includes('DISCREPANCY') ? 'warning' : 'info',
+          entityType: ev.entityType,
+        })),
+        (item) => {
+          if (item.entityType === 'BOOKING') setTab('bookings');
+          else if (item.entityType === 'COMPLAINT') setTab('complaints');
+          else if (item.entityType === 'TRUCK_LOAD') setTab('truck_loads');
+          else setTab('audit');
+        },
+        () => setShowNotifs(true)
+      );
       setLastSyncedAt(new Date().toLocaleTimeString('en-IN'));
     } catch {
       // ignore transient
     }
-  }, []);
+  }, [toast.ingestNotifications]);
 
   useEffect(() => {
     // Strip any leftover dark theme attribute
@@ -227,6 +234,7 @@ export default function App() {
   const handleLogout = async () => {
     if (token) await crmApi.logout(token).catch(() => {});
     localStorage.removeItem('crm_token');
+    toast.reset();
     setToken(null);
     setUser(null);
     setShowLogoutConfirm(false);
@@ -355,11 +363,26 @@ export default function App() {
       <div className="main">
         <header className="topbar">
           <div className="topbar-left">
-            <div className="breadcrumb">
-              <span>CRM</span>
-              <span>/</span>
-              <strong>{BREADCRUMBS[tab]}</strong>
-            </div>
+            {(() => {
+              const activeGrp = groups.find((g) => g.items.some((it) => it.id === tab));
+              const activeIt = activeGrp?.items.find((it) => it.id === tab);
+              const sub = tab === 'staff' && locationFilter ? LOCATION_NAMES[locationFilter] || locationFilter : null;
+              return (
+                <Breadcrumbs
+                  rootLabel="CRM"
+                  onRootClick={() => setTab('dashboard')}
+                  groupLabel={activeGrp?.label}
+                  groupItems={activeGrp?.items.map((i) => ({ id: i.id, label: i.label }))}
+                  activeItemId={tab}
+                  onSelectGroupItem={(id) => setTab(id as Tab)}
+                  pageLabel={activeIt?.label || 'Global Dashboard'}
+                  subCrumb={sub}
+                  onPageClick={() => {
+                    if (tab === 'staff' && locationFilter) setLocationFilter('');
+                  }}
+                />
+              );
+            })()}
 
             <button
               type="button"
@@ -635,6 +658,7 @@ export default function App() {
           Any unsaved modal drafts will be discarded.
         </div>
       </ModalCard>
+      <ToastViewport toasts={toast.toasts} onDismiss={toast.dismiss} />
     </div>
   );
 }

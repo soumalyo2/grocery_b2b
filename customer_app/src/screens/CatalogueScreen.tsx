@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProductCard } from '../../components/ProductCard';
 import { ProductDetailSheet } from '../../components/sheets/ProductDetailSheet';
 import { LAYOUT, THEME } from '../theme';
@@ -80,11 +81,21 @@ export function CatalogueScreen({
   onSwitchLocation,
   onSelectGodownById,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(initialCategoryId || 'ALL');
   const [search, setSearch] = useState('');
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [detailProduct, setDetailProduct] = useState<GodownProduct | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+
+  const bottomPad = 64 + Math.max(insets.bottom, 10) + 28;
+
+  const handleManualRefresh = () => {
+    setManualRefreshing(true);
+    onRefresh();
+    setTimeout(() => setManualRefreshing(false), 600);
+  };
 
   const toggleSearch = (open: boolean) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -177,6 +188,7 @@ export function CatalogueScreen({
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             style={styles.catScroll}
             contentContainerStyle={styles.catContent}
           >
@@ -235,9 +247,9 @@ export function CatalogueScreen({
           numColumns={viewMode === 'grid' ? 2 : 1}
           columnWrapperStyle={viewMode === 'grid' ? styles.gridRow : undefined}
           keyExtractor={(item) => item.godownProductId}
-          contentContainerStyle={styles.listContent}
-          refreshing={loading}
-          onRefresh={onRefresh}
+          contentContainerStyle={[styles.listContent, { paddingBottom: bottomPad }]}
+          refreshing={manualRefreshing}
+          onRefresh={handleManualRefresh}
           renderItem={({ item }) => (
             <ProductCard
               product={item}
@@ -343,9 +355,10 @@ const styles = StyleSheet.create({
   },
   catScroll: {
     marginTop: 2,
+    flexGrow: 0,
   },
   catContent: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
     gap: 4,
     alignItems: 'flex-end',
   },

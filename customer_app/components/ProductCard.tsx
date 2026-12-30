@@ -208,6 +208,7 @@ const styles = StyleSheet.create({
   cardGrid: {
     flex: 1,
     marginBottom: 12,
+    justifyContent: 'space-between',
   },
   cardList: {
     marginBottom: 12,

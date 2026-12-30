@@ -20,6 +20,8 @@ import {
   Monitor,
 } from 'lucide-react';
 import { API_URL, adminApi, formatRupees } from './services/api';
+import { Breadcrumbs } from './components/Breadcrumbs';
+import { ToastViewport, useToastManager } from './components/ToastViewport';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { BookingsPage } from './pages/BookingsPage';
@@ -72,6 +74,7 @@ export default function App() {
   const [quickQuery, setQuickQuery] = useState('');
   const [quickBookings, setQuickBookings] = useState<any[]>([]);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const toast = useToastManager();
 
   useEffect(() => {
     localStorage.setItem('admin_theme', themeMode);
@@ -110,9 +113,27 @@ export default function App() {
     setMetrics(res.metrics);
     setRecentBookings(res.recentBookings);
     setLowStockItems(res.lowStockItems);
-    setNotifications(notRes.notifications || []);
+    const notifs = notRes.notifications || [];
+    setNotifications(notifs);
+    toast.ingestNotifications(
+      notifs.map((n: any) => ({
+        id: String(n.id),
+        title: n.title || 'Hub Notification',
+        message: n.message || '',
+        tone: String(n.title || '').toLowerCase().includes('complaint') ? 'warning' : 'info',
+      })),
+      async (item) => {
+        await adminApi.markNotificationRead(authToken, item.id).catch(() => {});
+        const t = String(item.title || '').toLowerCase();
+        if (t.includes('complaint')) setTab('complaints');
+        else if (t.includes('stock')) setTab('inventory');
+        else if (t.includes('truck') || t.includes('alloc')) setTab('incoming');
+        else setTab('bookings');
+      },
+      () => setShowNotifs(true)
+    );
     setLastSyncedAt(new Date().toLocaleTimeString('en-IN'));
-  }, []);
+  }, [toast.ingestNotifications]);
 
   useEffect(() => {
     if (!token) {
@@ -170,6 +191,7 @@ export default function App() {
   const handleLogout = async () => {
     if (token) await adminApi.logout(token).catch(() => {});
     localStorage.removeItem('admin_token');
+    toast.reset();
     setToken(null);
     setUser(null);
     setMetrics(null);
@@ -310,6 +332,21 @@ export default function App() {
       <div className="main">
         <header className="topbar">
           <div className="topbar-left">
+            {(() => {
+              const activeGrp = groups.find((g) => g.items.some((it) => it.id === tab));
+              const activeIt = activeGrp?.items.find((it) => it.id === tab);
+              return (
+                <Breadcrumbs
+                  rootLabel="Hub Admin"
+                  onRootClick={() => setTab('dashboard')}
+                  groupLabel={activeGrp?.label}
+                  groupItems={activeGrp?.items.map((i) => ({ id: i.id, label: i.label }))}
+                  activeItemId={tab}
+                  onSelectGroupItem={(id) => setTab(id as NavTab)}
+                  pageLabel={activeIt?.label || 'Dashboard'}
+                />
+              );
+            })()}
             <span className="pill pill-accepted">
               {(location?.name || user.locationName || 'HUB').toUpperCase()} · {location?.code || 'HUB'}
             </span>
@@ -566,6 +603,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <ToastViewport toasts={toast.toasts} onDismiss={toast.dismiss} />
     </div>
   );
 }

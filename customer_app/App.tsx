@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   Platform,
   Pressable,
   SafeAreaView,
@@ -26,6 +27,8 @@ import { NotificationsSheet } from './components/sheets/NotificationsSheet';
 import { BrandLogo } from './src/components/BrandLogo';
 import { AppPreloader } from './src/components/AppPreloader';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
+import { NotificationToastHost, type MobileToastItem } from './src/components/NotificationToastHost';
+import { cleanNotificationCopy, SeenNotificationTracker } from '../shared/utils/notificationFormat';
 import { useAndroidBackNavigation } from './src/hooks/useAndroidBackNavigation';
 import { THEME } from './src/theme';
 import { customerApi, getApiBaseUrl, setApiBaseUrl } from './services/api';
@@ -54,8 +57,18 @@ export default function App() {
 
 function AppContent() {
   const insets = useSafeAreaInsets();
-  const bottomNavPad = Math.max(insets.bottom, 12);
+  const bottomNavPad = Math.max(insets.bottom, 10) + 6;
   const topSafePad = Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight || 0 : 0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const s1 = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const s2 = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   const [booting, setBooting] = useState(true);
   const [token, setToken] = useState<string | null>(null);
@@ -70,6 +83,56 @@ function AppContent() {
   const [products, setProducts] = useState<GodownProduct[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [toastQueue, setToastQueue] = useState<MobileToastItem[]>([]);
+  const notifTrackerRef = useRef(new SeenNotificationTracker(400));
+
+  const enqueueToast = useCallback((item: Omit<MobileToastItem, 'id'> & { id?: string }) => {
+    const id = item.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToastQueue((prev) => [...prev.filter((t) => t.id !== id), { ...item, id }]);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToastQueue((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const ingestNotifications = useCallback(
+    (list: NotificationItem[]) => {
+      setNotifications(list);
+      const fresh = notifTrackerRef.current.filterNew(list);
+      if (fresh.length === 0) return;
+      const toItem = (n: NotificationItem): MobileToastItem => {
+        const lower = `${n.title} ${n.message}`.toLowerCase();
+        const tone = lower.includes('reject') || lower.includes('cancel') || lower.includes('escalat')
+          ? 'warning'
+          : lower.includes('accept') || lower.includes('deliver') || lower.includes('resolv')
+          ? 'success'
+          : 'info';
+        return {
+          id: `mob-notif-${n.id}`,
+          tone,
+          title: cleanNotificationCopy(n.title),
+          body: cleanNotificationCopy(n.message),
+          onPress: () => {
+            void handleMarkNotificationRead(n.id);
+            setActiveTab('orders');
+          },
+        };
+      };
+      if (fresh.length > 3) {
+        fresh.slice(0, 2).forEach((n) => enqueueToast(toItem(n)));
+        enqueueToast({
+          id: `mob-burst-${Date.now()}`,
+          tone: 'info',
+          title: `+${fresh.length - 2} more new notifications`,
+          body: 'Tap to open notifications.',
+          onPress: () => setShowNotifications(true),
+        });
+      } else {
+        fresh.forEach((n) => enqueueToast(toItem(n)));
+      }
+    },
+    [enqueueToast]
+  );
   const [cart, setCart] = useState<Record<string, number>>({});
 
   const [activeTab, setActiveTab] = useState<Tab>('home');
@@ -91,7 +154,7 @@ function AppContent() {
     ]);
     setLocations(locRes.locations);
     setAddresses(addrRes.addresses);
-    setNotifications(notRes.notifications);
+    ingestNotifications(notRes.notifications);
 
     const savedLocId = await getLocalItem('selected_location_id');
     const defAddr = addrRes.addresses.find((a) => a.isDefault) || addrRes.addresses[0] || null;
@@ -152,7 +215,7 @@ function AppContent() {
         customerApi.getNotifications(token),
       ]);
       setBookings(bRes.bookings);
-      setNotifications(nRes.notifications);
+      ingestNotifications(nRes.notifications);
       setSyncConnected(true);
     } catch {
       setSyncConnected(false);
@@ -215,6 +278,8 @@ function AppContent() {
     if (token) await customerApi.logout(token).catch(() => {});
     await removeLocalItem('auth_token');
     await removeLocalItem('selected_location_id');
+    notifTrackerRef.current.reset();
+    setToastQueue([]);
     setToken(null);
     setUser(null);
     setSelectedLocation(null);
@@ -237,6 +302,7 @@ function AppContent() {
   };
 
   const handleChangeQty = (product: GodownProduct, nextQty: number) => {
+    const wasZero = (cart[product.godownProductId] || 0) <= 0;
     setCart((prev) => {
       const next = { ...prev };
       if (nextQty <= 0) {
@@ -246,6 +312,15 @@ function AppContent() {
       }
       return next;
     });
+    if (wasZero && nextQty > 0) {
+      enqueueToast({
+        id: `cart-add-${product.godownProductId}`,
+        tone: 'success',
+        title: 'Added to cart',
+        body: `${product.name} (${nextQty} ${product.salesUnit})`,
+        onPress: () => setShowCart(true),
+      });
+    }
   };
 
   const handleReorder = (booking: Booking) => {
@@ -291,6 +366,7 @@ function AppContent() {
 
   const handleMarkAllNotificationsRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    enqueueToast({ tone: 'success', title: 'Marked all read', body: 'All notifications are now up to date.' });
     if (!token) return;
     try {
       await customerApi.markAllNotificationsRead(token);
@@ -302,6 +378,12 @@ function AppContent() {
   const handleBookingDone = (booking: Booking) => {
     setCart({});
     setShowCart(false);
+    enqueueToast({
+      tone: 'success',
+      title: 'Order Placed',
+      body: `Booking ${booking.bookingNumber} submitted.`,
+      onPress: () => setActiveTab('orders'),
+    });
     setActiveTab('orders');
     loadBookings();
     loadCatalog();
@@ -553,72 +635,80 @@ function AppContent() {
         )}
       </View>
 
-      {(activeTab === 'home' || activeTab === 'catalog') && (
+      {(activeTab === 'home' || activeTab === 'catalog') && !keyboardVisible && (
         <FloatingCartBar
           itemCount={cartStats.lineCount}
           totalUnitsText={cartStats.totalUnitsText}
           totalPaise={cartStats.totalPaise}
           locationName={selectedLocation.name}
-          bottomOffset={bottomNavPad + 82}
+          bottomOffset={bottomNavPad + 74}
           onPress={() => setShowCart(true)}
         />
       )}
 
-      <View style={[styles.floatingNavWrap, { paddingBottom: bottomNavPad }]}>
-        <View style={styles.bottomNav}>
-          {(
-            [
-              { id: 'home', label: 'Home', icon: 'home' },
-              { id: 'catalog', label: 'Catalog', icon: 'grid' },
-              { id: 'orders', label: 'Orders', icon: 'receipt', badge: bookings.length },
-              { id: 'account', label: 'Account', icon: 'person' },
-            ] as const
-          ).map((t) => {
-            const isActive = activeTab === t.id;
-            return (
-              <Pressable
-                key={t.id}
-                onPress={() => setActiveTab(t.id)}
-                style={(state: any) => [
-                  styles.navItem,
-                  isActive && styles.navItemActive,
-                  !isActive && (state.pressed || state.hovered) && styles.navItemHover,
-                ]}
-              >
-                <View style={{ position: 'relative' }}>
-                  <Ionicons
-                    name={isActive ? t.icon : (`${t.icon}-outline` as any)}
-                    size={20}
-                    color={isActive ? THEME.amberActiveIcon : THEME.mutedText}
-                  />
-                  {'badge' in t && t.badge > 0 && (
-                    <View style={styles.ordersBadge}>
-                      <Text style={styles.ordersBadgeText} maxFontSizeMultiplier={1.2}>
-                        {t.badge}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-                <Text
-                  style={[styles.navText, isActive && styles.navTextActive]}
-                  maxFontSizeMultiplier={1.2}
-                  numberOfLines={1}
+      {!keyboardVisible && (
+        <View
+          pointerEvents="box-none"
+          style={[styles.floatingNavWrap, { bottom: bottomNavPad }]}
+        >
+          <View style={styles.bottomNav}>
+            {(
+              [
+                { id: 'home', label: 'Home', icon: 'home' },
+                { id: 'catalog', label: 'Catalog', icon: 'grid' },
+                { id: 'orders', label: 'Orders', icon: 'receipt', badge: bookings.length },
+                { id: 'account', label: 'Account', icon: 'person' },
+              ] as const
+            ).map((t) => {
+              const isActive = activeTab === t.id;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => setActiveTab(t.id)}
+                  style={(state: any) => [
+                    styles.navItem,
+                    isActive && styles.navItemActive,
+                    !isActive && (state.pressed || state.hovered) && styles.navItemHover,
+                  ]}
                 >
-                  {t.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <View style={{ position: 'relative' }}>
+                    <Ionicons
+                      name={isActive ? t.icon : (`${t.icon}-outline` as any)}
+                      size={20}
+                      color={isActive ? THEME.amberActiveIcon : THEME.mutedText}
+                    />
+                    {'badge' in t && t.badge > 0 && (
+                      <View style={styles.ordersBadge}>
+                        <Text style={styles.ordersBadgeText} maxFontSizeMultiplier={1.2}>
+                          {t.badge}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text
+                    style={[styles.navText, isActive && styles.navTextActive]}
+                    maxFontSizeMultiplier={1.2}
+                    numberOfLines={1}
+                  >
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
-      </View>
+      )}
       <NotificationsSheet
         visible={showNotifications}
         notifications={notifications}
+        loading={loadingBookings}
+        onRefresh={loadBookings}
         onClose={() => setShowNotifications(false)}
         onMarkRead={handleMarkNotificationRead}
         onMarkAllRead={handleMarkAllNotificationsRead}
         onOpenOrder={() => setActiveTab('orders')}
       />
+      <NotificationToastHost queue={toastQueue} onDismiss={dismissToast} />
       <AppPreloader ready={!booting} />
     </SafeAreaView>
   );
@@ -712,23 +802,26 @@ const styles = StyleSheet.create({
     borderRadius: 99,
   },
   floatingNavWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
+    position: 'absolute',
+    left: 16,
+    right: 16,
     backgroundColor: 'transparent',
+    zIndex: 40,
   },
   bottomNav: {
+    height: 64,
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
-    borderRadius: 28,
+    borderRadius: 32,
     borderWidth: 1,
-    borderColor: THEME.border,
+    borderColor: '#E8E0D5',
     paddingHorizontal: 8,
     paddingVertical: 6,
     shadowColor: '#1E1B16',
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
     alignItems: 'center',
     justifyContent: 'space-around',
   },

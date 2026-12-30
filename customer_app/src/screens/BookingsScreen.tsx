@@ -984,7 +984,7 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },
   title: { fontSize: 22, fontWeight: '800', color: THEME.forest },
   sub: { fontSize: 12, color: THEME.mutedText, marginTop: 2 },
-  list: { padding: 16, paddingBottom: 100 },
+  list: { padding: 16, paddingBottom: 140 },
   card: { backgroundColor: THEME.cardBg, borderRadius: 16, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: THEME.border },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   bookingNum: { fontSize: 15, fontWeight: '800', color: THEME.charcoal },

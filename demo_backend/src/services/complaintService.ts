@@ -332,11 +332,19 @@ export function updateComplaintStatus(input: {
       input.status
     );
 
+    const statusLabelMap: Record<string, string> = {
+      OPEN: 'Open',
+      IN_REVIEW: 'In Review',
+      RESOLVED: 'Resolved',
+      ESCALATED: 'Escalated',
+    };
+    const statusLabel = statusLabelMap[input.status] || input.status;
+
     createNotification({
       userId: existing.customer_id,
       locationId: existing.location_id,
       title: 'Complaint Updated',
-      message: `Your complaint status is now ${input.status}: ${input.resolutionNotes}`,
+      message: `Your complaint status is now ${statusLabel}: ${input.resolutionNotes}`,
     });
 
     recordAudit({
