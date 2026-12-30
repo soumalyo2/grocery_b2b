@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import type {
   Booking,
   Category,
@@ -11,8 +11,18 @@ import type {
   User,
 } from '../types';
 
+function inferDevHostApiUrl(): string | null {
+  const scriptURL: string | undefined = NativeModules?.SourceCode?.scriptURL;
+  if (!scriptURL) return null;
+  const match = scriptURL.match(/^https?:\/\/([^/:]+)(?::\d+)?/i);
+  const host = match?.[1];
+  if (!host || host === 'localhost' || host === '127.0.0.1') return null;
+  return `http://${host}:4000`;
+}
+
 export const DEFAULT_API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
+  inferDevHostApiUrl() ||
   (Platform.OS === 'android' ? 'http://10.0.2.2:4000' : 'http://localhost:4000');
 
 let currentApiBaseUrl = DEFAULT_API_BASE_URL.replace(/\/+$/, '');
