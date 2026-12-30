@@ -21,6 +21,8 @@ import { InvoicesPage } from './pages/InvoicesPage';
 import { DueCollectionPage } from './pages/DueCollectionPage';
 import { TruckReceivingPage } from './pages/TruckReceivingPage';
 import { ModalCard } from './components/ModalCard';
+import { Breadcrumbs } from './components/Breadcrumbs';
+import { ToastViewport, useToastManager } from './components/ToastViewport';
 
 const TOKEN_KEY = 'staff_pos_token';
 const THEME_KEY = 'staff_pos_theme';
@@ -46,6 +48,7 @@ export function App() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [hasUnsavedCart, setHasUnsavedCart] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const toast = useToastManager();
 
   // Forced first-login password change state
   const [currentPwd, setCurrentPwd] = useState('');
@@ -78,6 +81,7 @@ export function App() {
   useEffect(() => {
     setOnUnauthorized(() => {
       localStorage.removeItem(TOKEN_KEY);
+      toast.reset();
       setToken(null);
       setUser(null);
       setGodown(null);
@@ -86,7 +90,7 @@ export function App() {
       setSessionNotice('Your session ended or was updated by an administrator. Please sign in again.');
     });
     return () => setOnUnauthorized(null);
-  }, []);
+  }, [toast.reset]);
 
   // Verify session on mount
   useEffect(() => {
@@ -187,7 +191,14 @@ export function App() {
     es.onmessage = () => {
       setRefreshSignal((s) => s + 1);
     };
-    const triggerRefresh = () => setRefreshSignal((s) => s + 1);
+    const triggerRefresh = (ev: any) => {
+      setRefreshSignal((s) => s + 1);
+      const type = String(ev?.type || '');
+      if (type === 'INVOICE_CREATED') toast.info('New Counter Bill', 'A finalized bill was recorded in your hub.');
+      else if (type === 'DUE_COLLECTED') toast.success('Due Payment Collected', 'Customer ledger updated.');
+      else if (type === 'ALLOCATION_UPDATED') toast.info('Truck Task Updated', 'Check Truck Receiving for details.');
+      else if (type === 'RETURN_PROCESSED') toast.warning('Return Processed', 'Invoice return status updated.');
+    };
     const events = [
       'INVOICE_CREATED',
       'DUE_COLLECTED',
@@ -216,6 +227,7 @@ export function App() {
       await staffAuthApi.logout(token).catch(() => {});
     }
     localStorage.removeItem(TOKEN_KEY);
+    toast.reset();
     setToken(null);
     setUser(null);
     setGodown(null);
@@ -580,6 +592,30 @@ export function App() {
         </div>
       </header>
 
+      <div
+        style={{
+          background: 'var(--pos-surface)',
+          borderBottom: '1px solid var(--pos-border)',
+          padding: '6px 20px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <Breadcrumbs
+          rootLabel="POS"
+          onRootClick={() => setView('home')}
+          groupLabel={godownName}
+          groupItems={navItems.map((n) => ({ id: n.id, label: n.label }))}
+          activeItemId={view}
+          onSelectGroupItem={(id) => {
+            if (id !== 'dues') setDueFocusCustomerId(undefined);
+            setView(id as PosView);
+          }}
+          pageLabel={navItems.find((n) => n.id === view)?.label || 'Home'}
+        />
+      </div>
+
       <main style={{ flex: 1, padding: 18, maxWidth: 1480, width: '100%', margin: '0 auto' }}>
         {view === 'home' && (
           <PosHomePage
@@ -664,6 +700,7 @@ export function App() {
           Logging out now will clear your unsaved counter bill items. Are you sure you want to sign out?
         </div>
       </ModalCard>
+      <ToastViewport toasts={toast.toasts} onDismiss={toast.dismiss} />
     </div>
   );
 }

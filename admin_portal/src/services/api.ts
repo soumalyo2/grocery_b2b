@@ -343,6 +343,8 @@ export const adminApi = {
     }, token),
 
   getNotifications: (token: string) => apiFetch<{ notifications: any[] }>('/api/admin/notifications', {}, token),
+  markNotificationRead: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/notifications/${id}/read`, { method: 'POST' }, token),
   getAuditLogs: (token: string) => apiFetch<{ logs: any[] }>('/api/admin/audit-logs', {}, token),
   getInvoice: (token: string, bookingId: string) =>
     apiFetch<{ invoice: any }>(`/api/admin/invoices/${bookingId}`, {}, token),
