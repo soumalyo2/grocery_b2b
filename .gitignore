@@ -18,6 +18,8 @@ Thumbs.db
 # Android signing keys
 *.keystore
 *.jks
+android/key.properties
+key.properties
 
 # Generated Android files
 **/.kotlin/

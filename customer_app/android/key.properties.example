@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties (untracked) and fill in your signing credentials.
+# Never commit android/key.properties or any *.keystore file.
+storeFile=
+storePassword=
+keyAlias=
+keyPassword=

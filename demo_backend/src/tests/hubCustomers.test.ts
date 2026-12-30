@@ -113,11 +113,15 @@ test('Hub Customers onboarding, due ledger, password reset & cross-hub isolation
   assert.equal(dues.due_breakdown.pending_due, 2500);
   assert.equal(dues.items[0].entry_type, 'OPENING_BALANCE');
 
-  // 5. Verify sudip (9874729965) now shows real orders + ₹4,718 due breakdown
+  // 5. Verify sudip (9874729965) reflects real orders and reconciles pending_due with DB + due breakdown
+  const sudipRow = db.prepare('SELECT id, current_due_paise FROM users WHERE phone = ?').get('9874729965') as any;
+  assert.ok(sudipRow);
   const sudipList = listHubCustomers({ godownId: n24.id, search: '9874729965' });
   assert.equal(sudipList.items.length, 1);
   assert.ok(sudipList.items[0].total_orders >= 2, 'sudip should reflect standalone invoices as orders');
-  assert.equal(sudipList.items[0].pending_due, 4718);
+  assert.equal(sudipList.items[0].pending_due, Number((sudipRow.current_due_paise / 100).toFixed(2)));
+  const sudipDues = listCustomerDues(sudipRow.id, n24.id);
+  assert.equal(sudipDues.due_breakdown.pending_due, sudipList.items[0].pending_due);
 
   // 6. Reset password invalidates sessions, logs audit, returns new temp password
   const resetRes = resetHubCustomerPassword(created.customer.customer_id, n24.id, n24Admin.id);

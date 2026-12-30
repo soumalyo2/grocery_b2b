@@ -304,14 +304,14 @@ export function PosBillingPage({
       return prev.map((l) =>
         l.key === lineKey
           ? {
-              ...l,
-              key: newKey,
-              itemRateId: targetRate.id || null,
-              unitType: targetRate.unitType,
-              isLoose: targetRate.isLoose,
-              conversionFactor: targetRate.conversionFactor,
-              unitPricePaise: targetRate.sellingPricePaise,
-            }
+            ...l,
+            key: newKey,
+            itemRateId: targetRate.id || null,
+            unitType: targetRate.unitType,
+            isLoose: targetRate.isLoose,
+            conversionFactor: targetRate.conversionFactor,
+            unitPricePaise: targetRate.sellingPricePaise,
+          }
           : l
       );
     });
@@ -728,7 +728,7 @@ export function PosBillingPage({
               >
                 {filteredCustomers.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.shopName} ({c.phone})
+                    {c.ownerName} ({c.phone})
                   </option>
                 ))}
               </select>
@@ -1230,7 +1230,7 @@ export function PosBillingPage({
                 {formatPaise(
                   Math.round(
                     (Number.parseFloat(qtyInput) || 0) *
-                      (activeProduct.rates[selectedRateIdx]?.sellingPricePaise ?? 0)
+                    (activeProduct.rates[selectedRateIdx]?.sellingPricePaise ?? 0)
                   )
                 )}
               </span>
