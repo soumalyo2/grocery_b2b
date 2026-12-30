@@ -46,7 +46,40 @@ export const DEMO_CATEGORIES: SeedCategory[] = [
     slug: 'basmati-xxxl-kamini-rice',
     sortOrder: 5,
   },
+  { id: 'cat_loose', name: 'Loose', slug: 'loose', sortOrder: 6 },
 ];
+
+export const LOOSE_CATEGORY_ID = 'cat_loose';
+
+export const LOOSE_UNIT_PRESETS = {
+  kg: [
+    { label: '250g', qtyMilli: 250, displayUnit: 'g' as const },
+    { label: '500g', qtyMilli: 500, displayUnit: 'g' as const },
+    { label: '1kg', qtyMilli: 1000, displayUnit: 'kg' as const },
+    { label: '2kg', qtyMilli: 2000, displayUnit: 'kg' as const },
+    { label: '5kg', qtyMilli: 5000, displayUnit: 'kg' as const },
+  ],
+  L: [
+    { label: '250ml', qtyMilli: 250, displayUnit: 'ml' as const },
+    { label: '500ml', qtyMilli: 500, displayUnit: 'ml' as const },
+    { label: '1L', qtyMilli: 1000, displayUnit: 'L' as const },
+    { label: '2L', qtyMilli: 2000, displayUnit: 'L' as const },
+    { label: '5L', qtyMilli: 5000, displayUnit: 'L' as const },
+  ],
+  pcs: [
+    { label: '1', qtyMilli: 1000, displayUnit: 'pcs' as const },
+    { label: '2', qtyMilli: 2000, displayUnit: 'pcs' as const },
+    { label: '5', qtyMilli: 5000, displayUnit: 'pcs' as const },
+    { label: '10', qtyMilli: 10000, displayUnit: 'pcs' as const },
+  ],
+} as const;
+
+export const LOOSE_ADJUSTMENT_REASONS = [
+  'Loose Weighing Loss / Spillage',
+  'Restock / Purchase Receipt',
+  'Damaged / Spoiled',
+  'Physical Count Reconciliation',
+] as const;
 
 function makePulse(id: string, sku: string, name: string, ratePerKgRupees: number, variety: string | null = null): SeedProduct {
   return {

@@ -831,6 +831,42 @@ export function PosBillingPage({
                           </span>
                         )}
                       </div>
+                      {line.isLoose && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                          {(String(line.unitType).toLowerCase() === 'l'
+                            ? [
+                                { label: '250ml', q: 0.25 },
+                                { label: '500ml', q: 0.5 },
+                                { label: '1L', q: 1 },
+                                { label: '2.5L', q: 2.5 },
+                              ]
+                            : [
+                                { label: '250g', q: 0.25 },
+                                { label: '500g', q: 0.5 },
+                                { label: '1kg', q: 1 },
+                                { label: '2kg', q: 2 },
+                              ]
+                          ).map((chip) => (
+                            <button
+                              key={chip.label}
+                              type="button"
+                              onClick={() => updateLineQty(line.key, chip.q)}
+                              style={{
+                                padding: '2px 6px',
+                                fontSize: 10,
+                                fontWeight: 700,
+                                borderRadius: 999,
+                                border: '1px solid var(--pos-border)',
+                                background: Math.abs(line.qty - chip.q) < 0.001 ? 'var(--pos-navy)' : 'var(--pos-surface)',
+                                color: Math.abs(line.qty - chip.q) < 0.001 ? '#FFFFFF' : 'var(--pos-charcoal)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
@@ -844,9 +880,9 @@ export function PosBillingPage({
                       </button>
                       <input
                         className="input tabular"
-                        style={{ width: 52, padding: '4px 4px', textAlign: 'center', fontSize: 12 }}
+                        style={{ width: 56, padding: '4px 4px', textAlign: 'center', fontSize: 12 }}
                         type="number"
-                        step={line.isLoose ? '0.1' : '1'}
+                        step={line.isLoose ? '0.001' : '1'}
                         value={line.qty}
                         onChange={(e) => updateLineQty(line.key, Number.parseFloat(e.target.value) || 0)}
                       />
@@ -1207,7 +1243,7 @@ export function PosBillingPage({
             <input
               className="input tabular"
               type="number"
-              step={activeProduct.rates[selectedRateIdx]?.isLoose ? '0.1' : '1'}
+              step={activeProduct.rates[selectedRateIdx]?.isLoose ? '0.001' : '1'}
               value={qtyInput}
               onChange={(e) => setQtyInput(e.target.value)}
               autoFocus

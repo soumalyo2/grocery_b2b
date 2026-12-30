@@ -1,5 +1,6 @@
 import type { OperationalInvoiceDto } from '../types';
 import { generateQrSvg } from './qrSvg';
+import { computeLineTotalPaise, formatLooseQty } from './looseQty';
 
 export interface EwayInvoiceItem {
   hsnCode: string;
@@ -113,20 +114,25 @@ export function mapPosInvoiceToEway(inv: any): EwayInvoiceData {
   let totalTaxSum = 0;
 
   const items: EwayInvoiceItem[] = itemsRaw.map((it) => {
+    const isLoose = it.is_loose_line === 1 || it.is_loose === 1;
+    const qtyMilli = it.qty_milli ? Number(it.qty_milli) : Math.round(Number(it.qty ?? 0) * 1000);
     const qty = Number(it.qty ?? 0);
-    const unitPrice = Number(it.unit_price_paise ?? 0);
-    const lineTaxable = Math.round(qty * unitPrice);
+    const unitPrice = Number(it.rate_per_base_unit_paise ?? it.unit_price_paise ?? 0);
+    const lineTaxable = isLoose ? computeLineTotalPaise(qtyMilli, unitPrice) : Math.round(qty * unitPrice);
     const lineTax = isTaxEnabled ? Number(it.tax_amount_paise ?? 0) : 0;
     const gstPct = isTaxEnabled ? Number(it.gst_rate_percent ?? 0) : 0;
     const halfGst = Number((gstPct / 2).toFixed(2));
     taxableSum += lineTaxable;
     totalTaxSum += lineTax;
     const unitLabel = String(it.unit_type || 'PCS').toUpperCase();
-    const qtyFormatted = Number.isInteger(qty) ? qty.toLocaleString('en-IN') : String(qty);
+    const qtyText = isLoose
+      ? formatLooseQty(qtyMilli, unitLabel)
+      : `${Number.isInteger(qty) ? qty.toLocaleString('en-IN') : String(qty)} ${unitLabel}`;
+    const descSuffix = isLoose ? ` (LOOSE · ₹${fmtInrPlain(unitPrice)}/${it.unit_type || 'unit'})` : '';
     return {
       hsnCode: String(it.hsn_code || ''),
-      productName: String(it.product_name || '').toUpperCase(),
-      qtyText: `${qtyFormatted} ${unitLabel}`,
+      productName: `${String(it.product_name || '').toUpperCase()}${descSuffix}`,
+      qtyText,
       taxablePaise: lineTaxable,
       cgstRate: halfGst,
       sgstRate: halfGst,

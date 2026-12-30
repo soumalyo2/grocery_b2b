@@ -209,6 +209,7 @@ export const adminApi = {
     payload: {
       sku: string;
       quantity: number;
+      unit_mode?: 'base' | 'pack';
       reason?: string;
       note?: string;
       batch_no?: string;
@@ -217,6 +218,25 @@ export const adminApi = {
   ) => {
     const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
     return apiFetch<any>(`/api/inventory/receive${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+
+  breakPack: (
+    token: string,
+    godownId: string | undefined,
+    payload: { looseProductId: string; packCount: number; idempotencyKey?: string }
+  ) => {
+    const qs = godownId ? `?godown_id=${encodeURIComponent(godownId)}` : '';
+    return apiFetch<{
+      looseProductId: string;
+      sourceProductId: string;
+      packCount: number;
+      addedMilli: number;
+      looseAvailableMilli: number;
+      sourceAvailableQty: number;
+    }>(`/api/inventory/break-pack${qs}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }, token);

@@ -28,18 +28,21 @@ export function ProductCard({
     setErrorMsg(null);
   }, [qty]);
 
+  const isLoose = Boolean(product.isLoose);
+  const minLooseQty = Number(((product.minQtyMilli ?? 250) / 1000).toFixed(3));
+  const effectiveMin = isLoose ? minLooseQty : product.minOrderQty;
   const outOfStock = product.availableSalesQty <= 0;
 
   const applyQty = (nextQty: number) => {
-    const clean = Math.trunc(nextQty);
+    const clean = isLoose ? Number(nextQty.toFixed(3)) : Math.trunc(nextQty);
     if (clean <= 0) {
       setErrorMsg(null);
       onChangeQty(product, 0);
       return;
     }
-    if (clean < product.minOrderQty) {
-      setErrorMsg(`MOQ: ${product.minOrderQty} ${product.salesUnit}`);
-      onChangeQty(product, product.minOrderQty);
+    if (clean < effectiveMin) {
+      setErrorMsg(`MOQ: ${effectiveMin} ${product.salesUnit}`);
+      onChangeQty(product, effectiveMin);
       return;
     }
     if (clean > product.availableSalesQty) {
@@ -58,8 +61,8 @@ export function ProductCard({
       return;
     }
     const num = Number(trimmed);
-    if (!Number.isInteger(num) || num < 0) {
-      setErrorMsg('Whole numbers only');
+    if (!Number.isFinite(num) || num < 0 || (!isLoose && !Number.isInteger(num))) {
+      setErrorMsg(isLoose ? 'Enter valid decimal qty' : 'Whole numbers only');
       setInputText(qty > 0 ? String(qty) : '');
       return;
     }
@@ -112,10 +115,12 @@ export function ProductCard({
 
           <View style={styles.specsRow}>
             <View style={styles.moqChip}>
-              <Text style={styles.moqText}>MOQ: {product.minOrderQty}</Text>
+              <Text style={styles.moqText}>
+                {isLoose ? `Loose · Min ${effectiveMin} ${product.salesUnit}` : `MOQ: ${product.minOrderQty}`}
+              </Text>
             </View>
             <Text style={styles.availText} numberOfLines={1}>
-              {product.availableSalesQty} {product.salesUnit}s
+              {isLoose ? `${Number(product.availableSalesQty).toFixed(1)} ${product.salesUnit} left` : `${product.availableSalesQty} ${product.salesUnit}s`}
             </Text>
           </View>
 
@@ -125,7 +130,7 @@ export function ProductCard({
               <Text style={styles.unit}>/{product.salesUnit}</Text>
             </Text>
             {qty > 0 && (
-              <Text style={styles.linePreview}>{formatRupees(product.ratePaise * qty)}</Text>
+              <Text style={styles.linePreview}>{formatRupees(Math.round(product.ratePaise * qty))}</Text>
             )}
           </View>
         </View>
@@ -160,15 +165,21 @@ export function ProductCard({
         ) : qty === 0 ? (
           <TouchableOpacity
             style={styles.pearAddBtn}
-            onPress={() => applyQty(Math.min(product.minOrderQty, product.availableSalesQty))}
+            onPress={() =>
+              isLoose
+                ? onPressDetail(product)
+                : applyQty(Math.min(product.minOrderQty, product.availableSalesQty))
+            }
             activeOpacity={0.85}
           >
             <Ionicons name="bag-add" size={16} color={THEME.pearText} />
-            <Text style={styles.pearAddText}>Add {product.minOrderQty} +</Text>
+            <Text style={styles.pearAddText}>
+              {isLoose ? 'Select Qty' : `Add ${product.minOrderQty} +`}
+            </Text>
           </TouchableOpacity>
         ) : (
           <View style={styles.stepper}>
-            <TouchableOpacity style={styles.stepBtn} onPress={() => applyQty(qty - 1)}>
+            <TouchableOpacity style={styles.stepBtn} onPress={() => applyQty(qty - (isLoose ? 0.5 : 1))}>
               <Ionicons name="remove" size={16} color={THEME.charcoal} />
             </TouchableOpacity>
             <TextInput
@@ -177,10 +188,10 @@ export function ProductCard({
               onChangeText={setInputText}
               onEndEditing={handleManualEnd}
               onSubmitEditing={handleManualEnd}
-              keyboardType="number-pad"
+              keyboardType={isLoose ? 'decimal-pad' : 'number-pad'}
               selectTextOnFocus
             />
-            <TouchableOpacity style={styles.stepBtn} onPress={() => applyQty(qty + 1)}>
+            <TouchableOpacity style={styles.stepBtn} onPress={() => applyQty(qty + (isLoose ? 0.5 : 1))}>
               <Ionicons name="add" size={16} color={THEME.charcoal} />
             </TouchableOpacity>
           </View>

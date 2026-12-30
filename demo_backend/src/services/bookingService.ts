@@ -5,6 +5,12 @@ import { recordAudit } from './auditService';
 import { createNotification } from './notificationService';
 import { calculateDeliveryQuote } from './addressAndDeliveryService';
 import { sseHub } from './sseHub';
+import {
+  computeLineTotalPaise,
+  fromQtyMilli,
+  toQtyMilli,
+  validateLooseQty,
+} from '../../../shared/utils/looseQty';
 import type {
   BookingDto,
   BookingItemDto,
@@ -201,6 +207,8 @@ export function createBooking(input: {
   items: {
     godownProductId: string;
     qty: number;
+    qtyMilli?: number;
+    displayUnit?: string | null;
     expectedRatePaise?: number;
     expectedConversionMillis?: number;
   }[];
@@ -208,11 +216,27 @@ export function createBooking(input: {
   const db = getDb();
 
   // Merge duplicate godownProductIds
-  const merged = new Map<string, { qty: number; expectedRatePaise?: number; expectedConversionMillis?: number }>();
+  const merged = new Map<
+    string,
+    {
+      qty: number;
+      qtyMilli?: number;
+      displayUnit?: string | null;
+      expectedRatePaise?: number;
+      expectedConversionMillis?: number;
+    }
+  >();
   for (const item of input.items) {
     const prev = merged.get(item.godownProductId);
+    const nextQtyMilli =
+      item.qtyMilli !== undefined || prev?.qtyMilli !== undefined
+        ? (prev?.qtyMilli ?? (prev ? toQtyMilli(prev.qty) : 0)) +
+          (item.qtyMilli ?? toQtyMilli(item.qty))
+        : undefined;
     merged.set(item.godownProductId, {
       qty: (prev?.qty || 0) + item.qty,
+      qtyMilli: nextQtyMilli,
+      displayUnit: item.displayUnit ?? prev?.displayUnit ?? null,
       expectedRatePaise: item.expectedRatePaise ?? prev?.expectedRatePaise,
       expectedConversionMillis: item.expectedConversionMillis ?? prev?.expectedConversionMillis,
     });
@@ -252,13 +276,14 @@ export function createBooking(input: {
     }
 
     const preparedItems: any[] = [];
-    const quoteItems: { godownProductId: string; qty: number }[] = [];
+    const quoteItems: { godownProductId: string; qty: number; qtyMilli?: number }[] = [];
 
     for (const [gpId, info] of merged.entries()) {
       const gp = db
         .prepare(`
           SELECT gp.*, p.name as product_name, p.sku, p.is_active as global_active,
-                 i.available_qty, i.reserved_qty
+                 p.is_loose, p.min_qty_milli, p.qty_step_milli, p.allow_custom_qty,
+                 i.available_qty, i.reserved_qty, i.available_qty_milli, i.reserved_qty_milli
           FROM godown_products gp
           JOIN products p ON gp.product_id = p.id
           JOIN inventory i ON i.godown_product_id = gp.id
@@ -287,54 +312,134 @@ export function createBooking(input: {
         );
       }
 
-      if (info.qty < gp.min_order_qty) {
-        throw new AppError(400, `Minimum order for ${gp.product_name} is ${gp.min_order_qty} ${gp.sales_unit}`);
-      }
-      if (info.qty > gp.max_order_qty) {
-        throw new AppError(400, `Maximum order for ${gp.product_name} is ${gp.max_order_qty} ${gp.sales_unit}`);
-      }
-      if (gp.available_qty < info.qty) {
-        throw new AppError(
-          409,
-          `Insufficient stock for ${gp.product_name}. Available: ${gp.available_qty} ${gp.sales_unit}`
-        );
-      }
+      const isLoose = gp.is_loose === 1;
+      if (isLoose) {
+        const qtyMilli = info.qtyMilli ?? toQtyMilli(info.qty);
+        const availMilli = Number(gp.available_qty_milli ?? gp.available_qty * 1000);
+        const resMilli = Number(gp.reserved_qty_milli ?? gp.reserved_qty * 1000);
+        const check = validateLooseQty(qtyMilli, {
+          minQtyMilli: gp.min_qty_milli,
+          stepMilli: gp.qty_step_milli,
+          availableMilli: availMilli,
+          allowCustomQty: gp.allow_custom_qty !== 0,
+          baseUnit: gp.base_unit,
+          hubName: location.name,
+        });
+        if (!check.valid) {
+          throw new AppError(qtyMilli > availMilli ? 409 : 400, check.error || 'Invalid loose quantity');
+        }
 
-      const upd = db
-        .prepare(`
-          UPDATE inventory
-          SET available_qty = available_qty - ?,
-              reserved_qty = reserved_qty + ?,
-              updated_at = datetime('now')
-          WHERE godown_product_id = ? AND available_qty >= ?
-        `)
-        .run(info.qty, info.qty, gpId, info.qty);
+        const nextAvailMilli = availMilli - qtyMilli;
+        const nextResMilli = resMilli + qtyMilli;
+        const nextAvailInt = Math.floor(nextAvailMilli / 1000);
+        const nextResInt = Math.floor(nextResMilli / 1000);
 
-      if (upd.changes === 0) {
-        throw new AppError(409, `Concurrent stock conflict for ${gp.product_name}. Please retry.`);
+        const upd = db
+          .prepare(`
+            UPDATE inventory
+            SET available_qty_milli = available_qty_milli - ?,
+                reserved_qty_milli = reserved_qty_milli + ?,
+                available_qty = ?,
+                reserved_qty = ?,
+                updated_at = datetime('now')
+            WHERE godown_product_id = ? AND available_qty_milli >= ?
+          `)
+          .run(qtyMilli, qtyMilli, nextAvailInt, nextResInt, gpId, qtyMilli);
+
+        if (upd.changes === 0) {
+          throw new AppError(409, `Concurrent stock conflict for ${gp.product_name}. Please retry.`);
+        }
+
+        const lineTotalPaise = computeLineTotalPaise(qtyMilli, gp.rate_paise);
+        const shippingWeightGrams = Math.round((gp.shipping_weight_grams * qtyMilli) / 1000);
+        const qtyDec = fromQtyMilli(qtyMilli);
+
+        quoteItems.push({ godownProductId: gpId, qty: qtyDec, qtyMilli });
+        preparedItems.push({
+          gpId,
+          productId: gp.product_id,
+          productName: gp.product_name,
+          sku: gp.sku,
+          salesUnit: gp.base_unit,
+          baseUnit: gp.base_unit,
+          conversionFactorMillis: 1000,
+          ratePaise: gp.rate_paise,
+          qty: qtyDec,
+          qtyMilli,
+          displayUnit: info.displayUnit || gp.base_unit,
+          isLooseLine: 1,
+          ratePerBaseUnitPaise: gp.rate_paise,
+          baseUnitQtyMillis: qtyMilli,
+          shippingWeightGrams,
+          lineTotalPaise,
+          afterAvailable: nextAvailInt,
+          afterReserved: nextResInt,
+          deltaMilli: -qtyMilli,
+          afterAvailMilli: nextAvailMilli,
+          afterResMilli: nextResMilli,
+        });
+      } else {
+        if (!Number.isInteger(info.qty) || info.qty <= 0) {
+          throw new AppError(400, `Quantity for packaged item ${gp.product_name} must be a positive whole number`);
+        }
+        if (info.qty < gp.min_order_qty) {
+          throw new AppError(400, `Minimum order for ${gp.product_name} is ${gp.min_order_qty} ${gp.sales_unit}`);
+        }
+        if (info.qty > gp.max_order_qty) {
+          throw new AppError(400, `Maximum order for ${gp.product_name} is ${gp.max_order_qty} ${gp.sales_unit}`);
+        }
+        if (gp.available_qty < info.qty) {
+          throw new AppError(
+            409,
+            `Insufficient stock for ${gp.product_name}. Available: ${gp.available_qty} ${gp.sales_unit}`
+          );
+        }
+
+        const upd = db
+          .prepare(`
+            UPDATE inventory
+            SET available_qty = available_qty - ?,
+                reserved_qty = reserved_qty + ?,
+                available_qty_milli = available_qty_milli - ?,
+                reserved_qty_milli = reserved_qty_milli + ?,
+                updated_at = datetime('now')
+            WHERE godown_product_id = ? AND available_qty >= ?
+          `)
+          .run(info.qty, info.qty, info.qty * 1000, info.qty * 1000, gpId, info.qty);
+
+        if (upd.changes === 0) {
+          throw new AppError(409, `Concurrent stock conflict for ${gp.product_name}. Please retry.`);
+        }
+
+        const lineTotalPaise = gp.rate_paise * info.qty;
+        const baseUnitQtyMillis = gp.conversion_factor_millis * info.qty;
+        const shippingWeightGrams = gp.shipping_weight_grams * info.qty;
+
+        quoteItems.push({ godownProductId: gpId, qty: info.qty });
+        preparedItems.push({
+          gpId,
+          productId: gp.product_id,
+          productName: gp.product_name,
+          sku: gp.sku,
+          salesUnit: gp.sales_unit,
+          baseUnit: gp.base_unit,
+          conversionFactorMillis: gp.conversion_factor_millis,
+          ratePaise: gp.rate_paise,
+          qty: info.qty,
+          qtyMilli: info.qty * 1000,
+          displayUnit: gp.sales_unit,
+          isLooseLine: 0,
+          ratePerBaseUnitPaise: gp.rate_paise,
+          baseUnitQtyMillis,
+          shippingWeightGrams,
+          lineTotalPaise,
+          afterAvailable: gp.available_qty - info.qty,
+          afterReserved: gp.reserved_qty + info.qty,
+          deltaMilli: -(info.qty * 1000),
+          afterAvailMilli: (gp.available_qty - info.qty) * 1000,
+          afterResMilli: (gp.reserved_qty + info.qty) * 1000,
+        });
       }
-
-      const lineTotalPaise = gp.rate_paise * info.qty;
-      const baseUnitQtyMillis = gp.conversion_factor_millis * info.qty;
-      const shippingWeightGrams = gp.shipping_weight_grams * info.qty;
-
-      quoteItems.push({ godownProductId: gpId, qty: info.qty });
-      preparedItems.push({
-        gpId,
-        productId: gp.product_id,
-        productName: gp.product_name,
-        sku: gp.sku,
-        salesUnit: gp.sales_unit,
-        baseUnit: gp.base_unit,
-        conversionFactorMillis: gp.conversion_factor_millis,
-        ratePaise: gp.rate_paise,
-        qty: info.qty,
-        baseUnitQtyMillis,
-        shippingWeightGrams,
-        lineTotalPaise,
-        afterAvailable: gp.available_qty - info.qty,
-        afterReserved: gp.reserved_qty + info.qty,
-      });
     }
 
     const quote = calculateDeliveryQuote({
@@ -373,8 +478,9 @@ export function createBooking(input: {
       INSERT INTO booking_items (
         id, booking_id, godown_product_id, product_id, product_name_snapshot, sku,
         sales_unit_snapshot, base_unit_snapshot, conversion_factor_millis_snapshot,
-        rate_paise_snapshot, qty, base_unit_qty_millis, shipping_weight_grams, line_total_paise
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        rate_paise_snapshot, qty, base_unit_qty_millis, qty_milli, display_unit, is_loose_line, rate_per_base_unit_paise,
+        shipping_weight_grams, line_total_paise
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insRes = db.prepare(`
       INSERT INTO stock_reservations (id, booking_id, location_id, godown_product_id, product_id, qty, status)
@@ -384,8 +490,9 @@ export function createBooking(input: {
       INSERT INTO stock_ledger (
         id, location_id, godown_product_id, product_id, change_type,
         delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+        qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
         reference_id, reason, actor_id
-      ) VALUES (?, ?, ?, ?, 'RESERVE', ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, 'RESERVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const item of preparedItems) {
@@ -402,6 +509,10 @@ export function createBooking(input: {
         item.ratePaise,
         item.qty,
         item.baseUnitQtyMillis,
+        item.qtyMilli,
+        item.displayUnit,
+        item.isLooseLine,
+        item.ratePerBaseUnitPaise,
         item.shippingWeightGrams,
         item.lineTotalPaise
       );
@@ -411,10 +522,13 @@ export function createBooking(input: {
         input.locationId,
         item.gpId,
         item.productId,
-        -item.qty,
-        item.qty,
+        -Math.round(item.qty),
+        Math.round(item.qty),
         item.afterAvailable,
         item.afterReserved,
+        item.deltaMilli,
+        item.afterAvailMilli,
+        item.afterResMilli,
         createdBookingId,
         `Reserved for ${bookingNumber}`,
         input.customerId
@@ -464,33 +578,54 @@ function releaseReservationsExactlyOnce(bookingId: string, reason: string, actor
       .run(resv.id);
     if (upd.changes === 0) continue;
 
+    const bi = db
+      .prepare('SELECT qty_milli, is_loose_line FROM booking_items WHERE booking_id = ? AND godown_product_id = ? LIMIT 1')
+      .get(bookingId, resv.godown_product_id) as { qty_milli: number | null; is_loose_line: number } | undefined;
+
+    const releaseMilli = bi?.is_loose_line === 1 && bi.qty_milli ? bi.qty_milli : Math.round(resv.qty * 1000);
+
     db.prepare(`
       UPDATE inventory
-      SET available_qty = available_qty + ?,
-          reserved_qty = MAX(0, reserved_qty - ?),
+      SET available_qty_milli = available_qty_milli + ?,
+          reserved_qty_milli = MAX(0, reserved_qty_milli - ?),
+          available_qty = CASE WHEN (SELECT is_loose FROM products WHERE id = inventory.product_id) = 1
+            THEN CAST((available_qty_milli + ?) / 1000 AS INTEGER)
+            ELSE available_qty + ? END,
+          reserved_qty = CASE WHEN (SELECT is_loose FROM products WHERE id = inventory.product_id) = 1
+            THEN CAST(MAX(0, reserved_qty_milli - ?) / 1000 AS INTEGER)
+            ELSE MAX(0, reserved_qty - ?) END,
           updated_at = datetime('now')
       WHERE godown_product_id = ?
-    `).run(resv.qty, resv.qty, resv.godown_product_id);
+    `).run(releaseMilli, releaseMilli, releaseMilli, resv.qty, releaseMilli, resv.qty, resv.godown_product_id);
 
     const afterInv = db
-      .prepare('SELECT available_qty, reserved_qty FROM inventory WHERE godown_product_id = ?')
-      .get(resv.godown_product_id) as { available_qty: number; reserved_qty: number };
+      .prepare('SELECT available_qty, reserved_qty, available_qty_milli, reserved_qty_milli FROM inventory WHERE godown_product_id = ?')
+      .get(resv.godown_product_id) as {
+        available_qty: number;
+        reserved_qty: number;
+        available_qty_milli: number;
+        reserved_qty_milli: number;
+      };
 
     db.prepare(`
       INSERT INTO stock_ledger (
         id, location_id, godown_product_id, product_id, change_type,
         delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+        qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
         reference_id, reason, actor_id
-      ) VALUES (?, ?, ?, ?, 'RELEASE', ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, 'RELEASE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       uuidv4(),
       resv.location_id,
       resv.godown_product_id,
       resv.product_id,
-      resv.qty,
-      -resv.qty,
+      Math.round(resv.qty),
+      -Math.round(resv.qty),
       afterInv.available_qty,
       afterInv.reserved_qty,
+      releaseMilli,
+      afterInv.available_qty_milli,
+      afterInv.reserved_qty_milli,
       bookingId,
       reason,
       actorId

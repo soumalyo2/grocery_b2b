@@ -129,9 +129,10 @@ export function getInventoryList(params: {
         gp.shipping_weight_grams, gp.rate_paise, gp.is_enabled,
         COALESCE(gp.is_archived, 0) as is_archived, gp.deleted_at,
         p.sku, p.name, p.variety, p.category_id, p.description, p.image_key, p.is_active as is_global_active,
+        p.is_loose, p.pack_label, p.pack_size_milli, p.min_qty_milli, p.qty_step_milli, p.allow_custom_qty, p.source_product_id,
         c.name as category_name,
         l.name as location_name, l.code as location_code,
-        i.available_qty, i.reserved_qty, i.low_stock_threshold, COALESCE(i.damaged_quarantine_qty, 0) as damaged_quarantine_qty
+        i.available_qty, i.reserved_qty, i.available_qty_milli, i.reserved_qty_milli, i.low_stock_threshold, COALESCE(i.damaged_quarantine_qty, 0) as damaged_quarantine_qty
       FROM godown_products gp
       JOIN products p ON gp.product_id = p.id
       JOIN categories c ON p.category_id = c.id
@@ -142,39 +143,57 @@ export function getInventoryList(params: {
     `)
     .all(...sqlParams) as any[];
 
-  return rows.map((r) => ({
-    godownProductId: r.godown_product_id,
-    productId: r.product_id,
-    sku: r.sku,
-    name: r.name,
-    variety: r.variety ?? null,
-    categoryId: r.category_id,
-    categoryName: r.category_name,
-    locationId: r.location_id,
-    locationName: r.location_name,
-    locationCode: r.location_code,
-    baseUnit: r.base_unit,
-    salesUnit: r.sales_unit,
-    conversionFactorMillis: r.conversion_factor_millis,
-    unitWeightKg: Number((r.conversion_factor_millis / 1000).toFixed(3)),
-    allowFractionalSalesUnit: r.allow_fractional_sales_unit === 1,
-    minOrderQty: r.min_order_qty,
-    maxOrderQty: r.max_order_qty,
-    shippingWeightGrams: r.shipping_weight_grams,
-    ratePaise: r.rate_paise,
-    ratePerBaseUnitPaise: computeRatePerBaseUnitPaise(r.rate_paise, r.conversion_factor_millis),
-    isEnabled: r.is_enabled === 1,
-    isArchived: r.is_archived === 1,
-    deletedAt: r.deleted_at ?? null,
-    availableSalesQty: r.available_qty,
-    reservedSalesQty: r.reserved_qty,
-    damagedQuarantineQty: r.damaged_quarantine_qty ?? 0,
-    lowStockThreshold: r.low_stock_threshold,
-    isLowStock: r.available_qty > 0 && r.available_qty <= r.low_stock_threshold,
-    isOutOfStock: r.available_qty <= 0,
-    description: r.description,
-    imageKey: r.image_key,
-  }));
+  return rows.map((r) => {
+    const isLoose = r.is_loose === 1;
+    const availMilli = isLoose
+      ? Number(r.available_qty_milli ?? r.available_qty * 1000)
+      : Number(r.available_qty ?? 0) * 1000;
+    const resMilli = isLoose
+      ? Number(r.reserved_qty_milli ?? r.reserved_qty * 1000)
+      : Number(r.reserved_qty ?? 0) * 1000;
+    const availQty = isLoose ? Number((availMilli / 1000).toFixed(3)) : r.available_qty;
+    const resQty = isLoose ? Number((resMilli / 1000).toFixed(3)) : r.reserved_qty;
+
+    return {
+      godownProductId: r.godown_product_id,
+      productId: r.product_id,
+      sku: r.sku,
+      name: r.name,
+      variety: r.variety ?? null,
+      categoryId: r.category_id,
+      categoryName: r.category_name,
+      locationId: r.location_id,
+      locationName: r.location_name,
+      locationCode: r.location_code,
+      baseUnit: r.base_unit,
+      salesUnit: r.sales_unit,
+      conversionFactorMillis: r.conversion_factor_millis,
+      unitWeightKg: Number((r.conversion_factor_millis / 1000).toFixed(3)),
+      allowFractionalSalesUnit: isLoose || r.allow_fractional_sales_unit === 1,
+      minOrderQty: r.min_order_qty,
+      maxOrderQty: r.max_order_qty,
+      shippingWeightGrams: r.shipping_weight_grams,
+      ratePaise: r.rate_paise,
+      ratePerBaseUnitPaise: isLoose ? r.rate_paise : computeRatePerBaseUnitPaise(r.rate_paise, r.conversion_factor_millis),
+      isEnabled: r.is_enabled === 1,
+      isArchived: r.is_archived === 1,
+      deletedAt: r.deleted_at ?? null,
+      availableSalesQty: availQty,
+      reservedSalesQty: resQty,
+      availableQtyMilli: availMilli,
+      reservedQtyMilli: resMilli,
+      isLoose,
+      packLabel: r.pack_label ?? null,
+      packSizeMilli: r.pack_size_milli ?? null,
+      sourceProductId: r.source_product_id ?? null,
+      damagedQuarantineQty: r.damaged_quarantine_qty ?? 0,
+      lowStockThreshold: r.low_stock_threshold,
+      isLowStock: availMilli > 0 && availMilli <= Number(r.low_stock_threshold || 0) * 1000,
+      isOutOfStock: availMilli <= 0,
+      description: r.description,
+      imageKey: r.image_key,
+    };
+  });
 }
 
 export function getInventoryPaginated(params: {
@@ -417,6 +436,7 @@ export function adjustInventoryByMode(input: {
   sku: string;
   mode: 'add' | 'remove' | 'set_exact';
   quantity: number;
+  unitMode?: 'base' | 'pack';
   reason: string;
   note?: string;
   batchNo?: string;
@@ -427,12 +447,11 @@ export function adjustInventoryByMode(input: {
 }) {
   const db = getDb();
   const cleanSku = input.sku.trim().toUpperCase();
-  const qty = Math.trunc(input.quantity);
 
-  if (!Number.isInteger(input.quantity) || qty < 0) {
-    throw new AppError(400, 'Quantity must be a non-negative whole number');
+  if (!Number.isFinite(input.quantity) || input.quantity < 0) {
+    throw new AppError(400, 'Quantity must be a non-negative number');
   }
-  if ((input.mode === 'add' || input.mode === 'remove') && qty <= 0) {
+  if ((input.mode === 'add' || input.mode === 'remove') && input.quantity <= 0) {
     throw new AppError(400, 'Quantity must be greater than 0');
   }
 
@@ -441,8 +460,8 @@ export function adjustInventoryByMode(input: {
   db.transaction(() => {
     const row = db
       .prepare(`
-        SELECT gp.id as gp_id, gp.sales_unit, p.id as product_id, p.sku,
-               i.id as inv_id, i.available_qty, i.reserved_qty
+        SELECT gp.id as gp_id, gp.sales_unit, p.id as product_id, p.sku, p.is_loose, p.pack_size_milli,
+               i.id as inv_id, i.available_qty, i.reserved_qty, i.available_qty_milli, i.reserved_qty_milli
         FROM godown_products gp
         JOIN products p ON gp.product_id = p.id
         JOIN inventory i ON i.godown_product_id = gp.id
@@ -454,33 +473,77 @@ export function adjustInventoryByMode(input: {
       throw new AppError(404, `SKU ${cleanSku} not found in this godown`);
     }
 
-    let delta = 0;
-    let nextAvailable = row.available_qty;
-
-    if (input.mode === 'add') {
-      delta = qty;
-      nextAvailable = row.available_qty + qty;
-    } else if (input.mode === 'remove') {
-      if (qty > row.available_qty) {
-        throw new AppError(400, `Cannot remove ${qty} ${row.sales_unit}(s); only ${row.available_qty} available`);
-      }
-      delta = -qty;
-      nextAvailable = row.available_qty - qty;
-    } else {
-      // set_exact: quantity is physical count on hand (incl. reserved)
-      if (qty < row.reserved_qty) {
-        throw new AppError(
-          409,
-          `Physical count (${qty}) cannot be less than reserved stock (${row.reserved_qty})`
-        );
-      }
-      const nextAvail = qty - row.reserved_qty;
-      delta = nextAvail - row.available_qty;
-      nextAvailable = nextAvail;
+    const isLoose = row.is_loose === 1;
+    if (!isLoose && !Number.isInteger(input.quantity)) {
+      throw new AppError(400, 'Quantity must be a non-negative whole number for packaged SKUs');
     }
 
-    db.prepare(`UPDATE inventory SET available_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(
+    let delta = 0;
+    let nextAvailable = row.available_qty;
+    let deltaMilli = 0;
+    let nextAvailMilli = Number(row.available_qty_milli ?? row.available_qty * 1000);
+    const currAvailMilli = Number(row.available_qty_milli ?? row.available_qty * 1000);
+    const currResMilli = Number(row.reserved_qty_milli ?? row.reserved_qty * 1000);
+
+    if (isLoose) {
+      let qtyMilli = 0;
+      if (input.unitMode === 'pack') {
+        if (!Number.isInteger(input.quantity)) {
+          throw new AppError(400, 'Pack count must be a whole number');
+        }
+        qtyMilli = input.quantity * Number(row.pack_size_milli || 1000);
+      } else {
+        qtyMilli = Math.round(input.quantity * 1000);
+      }
+
+      if (input.mode === 'add') {
+        deltaMilli = qtyMilli;
+        nextAvailMilli = currAvailMilli + qtyMilli;
+      } else if (input.mode === 'remove') {
+        if (qtyMilli > currAvailMilli) {
+          throw new AppError(400, `Cannot remove ${(qtyMilli / 1000).toFixed(3)} ${row.sales_unit}; only ${(currAvailMilli / 1000).toFixed(3)} available`);
+        }
+        deltaMilli = -qtyMilli;
+        nextAvailMilli = currAvailMilli - qtyMilli;
+      } else {
+        if (qtyMilli < currResMilli) {
+          throw new AppError(409, `Physical count (${(qtyMilli / 1000).toFixed(3)}) cannot be less than reserved stock (${(currResMilli / 1000).toFixed(3)})`);
+        }
+        nextAvailMilli = qtyMilli - currResMilli;
+        deltaMilli = nextAvailMilli - currAvailMilli;
+      }
+
+      nextAvailable = Math.floor(nextAvailMilli / 1000);
+      delta = nextAvailable - row.available_qty;
+    } else {
+      const qty = Math.trunc(input.quantity);
+      if (input.mode === 'add') {
+        delta = qty;
+        nextAvailable = row.available_qty + qty;
+      } else if (input.mode === 'remove') {
+        if (qty > row.available_qty) {
+          throw new AppError(400, `Cannot remove ${qty} ${row.sales_unit}(s); only ${row.available_qty} available`);
+        }
+        delta = -qty;
+        nextAvailable = row.available_qty - qty;
+      } else {
+        if (qty < row.reserved_qty) {
+          throw new AppError(
+            409,
+            `Physical count (${qty}) cannot be less than reserved stock (${row.reserved_qty})`
+          );
+        }
+        const nextAvail = qty - row.reserved_qty;
+        delta = nextAvail - row.available_qty;
+        nextAvailable = nextAvail;
+      }
+      deltaMilli = delta * 1000;
+      nextAvailMilli = nextAvailable * 1000;
+    }
+
+    db.prepare(`UPDATE inventory SET available_qty = ?, available_qty_milli = ?, updated_at = datetime('now') WHERE id = ?`).run(
       nextAvailable,
+      nextAvailMilli,
       row.inv_id
     );
 
@@ -494,8 +557,9 @@ export function adjustInventoryByMode(input: {
       INSERT INTO stock_ledger (
         id, location_id, godown_product_id, product_id, change_type,
         delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+        qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
         reference_id, reason, actor_id
-      ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, NULL, ?, ?)
+      ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?)
     `).run(
       uuidv4(),
       input.godownId,
@@ -504,6 +568,9 @@ export function adjustInventoryByMode(input: {
       delta,
       nextAvailable,
       row.reserved_qty,
+      deltaMilli,
+      nextAvailMilli,
+      currResMilli,
       input.note ? `${input.reason} — ${input.note}` : input.reason,
       input.actorId
     );
@@ -541,7 +608,7 @@ export function adjustInventoryByMode(input: {
         row.sku,
         input.batchNo.trim(),
         input.expiryDate?.trim() || null,
-        qty,
+        delta,
         input.note?.trim() || input.reason,
         input.actorId
       );

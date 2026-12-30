@@ -3,6 +3,12 @@ import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../database/db';
 import { AppError } from './authService';
 import { recordAudit } from './auditService';
+import {
+  computeLineTotalPaise,
+  fromQtyMilli,
+  toQtyMilli,
+  validateLooseQty,
+} from '../../../shared/utils/looseQty';
 import type { AuthenticatedUser } from '../middleware/auth';
 import type {
   CollectDueInstallmentPayload,
@@ -260,6 +266,10 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       isLoose: number;
       qty: number;
       qtyInBaseUnit: number;
+      qtyMilli: number;
+      displayUnit: string;
+      isLooseLine: number;
+      ratePerBaseUnitPaise: number;
       unitPricePaise: number;
       hsnCode: string | null;
       gstRatePercent: number;
@@ -273,8 +283,19 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       }
 
       const product = db
-        .prepare('SELECT id, name, sku FROM products WHERE id = ?')
-        .get(item.productId) as { id: string; name: string; sku: string } | undefined;
+        .prepare('SELECT id, name, sku, base_unit, is_loose, min_qty_milli, qty_step_milli, allow_custom_qty FROM products WHERE id = ?')
+        .get(item.productId) as
+        | {
+            id: string;
+            name: string;
+            sku: string;
+            base_unit: string;
+            is_loose: number;
+            min_qty_milli: number;
+            qty_step_milli: number;
+            allow_custom_qty: number;
+          }
+        | undefined;
       if (!product) {
         throw new AppError(404, `Product ${item.productId} not found`);
       }
@@ -300,21 +321,33 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         }
       }
 
-      const unitType = rateRow?.unit_type ?? item.unitType ?? 'BAG';
-      const isLoose = rateRow ? rateRow.is_loose : item.isLoose ? 1 : 0;
-      const conversionFactor = rateRow?.conversion_factor ?? item.conversionFactor ?? 1;
+      const isProductLoose = product.is_loose === 1;
+      const gpRow = db
+        .prepare('SELECT rate_paise FROM godown_products WHERE location_id = ? AND product_id = ?')
+        .get(payload.godownId, item.productId) as { rate_paise: number } | undefined;
+
+      const unitType = isProductLoose ? product.base_unit : (rateRow?.unit_type ?? item.unitType ?? 'BAG');
+      const isLoose = isProductLoose ? 1 : rateRow ? rateRow.is_loose : item.isLoose ? 1 : 0;
+      const conversionFactor = isProductLoose ? 1 : (rateRow?.conversion_factor ?? item.conversionFactor ?? 1);
       if (!(conversionFactor > 0)) {
         throw new AppError(400, `Invalid conversion factor for ${product.sku}`);
       }
 
-      const unitPricePaise = rateRow?.selling_price_paise ?? item.unitPricePaise;
+      const unitPricePaise = rateRow?.selling_price_paise ?? item.unitPricePaise ?? gpRow?.rate_paise;
       if (unitPricePaise == null || unitPricePaise < 0) {
         throw new AppError(400, `Valid unitPricePaise is required for ${product.sku}`);
       }
 
       const gstRatePercent = rateRow?.gst_rate_percent ?? item.gstRatePercent ?? 0;
-      const qtyInBaseUnit = Number((item.qty * conversionFactor).toFixed(4));
-      const lineSubtotalPaise = Math.round(item.qty * unitPricePaise);
+      const qtyMilli = isProductLoose
+        ? ((item as any).qtyMilli ?? toQtyMilli(item.qty))
+        : Math.round(item.qty * conversionFactor * 1000);
+      const qtyInBaseUnit = isProductLoose
+        ? fromQtyMilli(qtyMilli)
+        : Number((item.qty * conversionFactor).toFixed(4));
+      const lineSubtotalPaise = isProductLoose
+        ? computeLineTotalPaise(qtyMilli, unitPricePaise)
+        : Math.round(item.qty * unitPricePaise);
       const itemTaxPaise = isTaxEnabled
         ? Math.round((lineSubtotalPaise * gstRatePercent) / 100)
         : 0;
@@ -323,46 +356,104 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
       subtotalPaise += lineSubtotalPaise;
       totalTaxPaise += itemTaxPaise;
 
-      // Deduct qtyInBaseUnit from target godown stock
+      // Deduct qtyInBaseUnit / qtyMilli from target godown stock
       const inv = db
-        .prepare('SELECT id, godown_product_id, available_qty, reserved_qty FROM inventory WHERE location_id = ? AND product_id = ?')
+        .prepare('SELECT id, godown_product_id, available_qty, reserved_qty, available_qty_milli, reserved_qty_milli FROM inventory WHERE location_id = ? AND product_id = ?')
         .get(payload.godownId, item.productId) as
-        | { id: string; godown_product_id: string; available_qty: number; reserved_qty: number }
+        | {
+            id: string;
+            godown_product_id: string;
+            available_qty: number;
+            reserved_qty: number;
+            available_qty_milli: number;
+            reserved_qty_milli: number;
+          }
         | undefined;
 
       if (!inv) {
         throw new AppError(400, `No inventory record for ${product.sku} at godown ${godown.name}`);
       }
-      if (inv.available_qty < qtyInBaseUnit) {
-        throw new AppError(
-          409,
-          `Insufficient stock for ${product.name} (${product.sku}). Available: ${inv.available_qty}, requested: ${qtyInBaseUnit}`
+
+      if (isProductLoose) {
+        const availMilli = Number(inv.available_qty_milli ?? inv.available_qty * 1000);
+        const check = validateLooseQty(qtyMilli, {
+          minQtyMilli: product.min_qty_milli,
+          stepMilli: product.qty_step_milli,
+          availableMilli: availMilli,
+          allowCustomQty: product.allow_custom_qty !== 0,
+          baseUnit: product.base_unit,
+          hubName: godown.name,
+        });
+        if (!check.valid) {
+          throw new AppError(qtyMilli > availMilli ? 409 : 400, check.error || 'Invalid loose quantity');
+        }
+        const nextAvailMilli = availMilli - qtyMilli;
+        const nextAvailInt = Math.floor(nextAvailMilli / 1000);
+        const upd = db
+          .prepare(`UPDATE inventory SET available_qty = ?, available_qty_milli = ?, updated_at = datetime('now') WHERE id = ? AND available_qty_milli >= ?`)
+          .run(nextAvailInt, nextAvailMilli, inv.id, qtyMilli);
+        if (upd.changes === 0) {
+          throw new AppError(409, `Concurrent stock conflict for ${product.name}`);
+        }
+        db.prepare(`
+          INSERT INTO stock_ledger (
+            id, location_id, godown_product_id, product_id, change_type,
+            delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+            qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
+            reference_id, reason, actor_id
+          ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?)
+        `).run(
+          uuidv4(),
+          payload.godownId,
+          inv.godown_product_id,
+          item.productId,
+          nextAvailInt - inv.available_qty,
+          nextAvailInt,
+          inv.reserved_qty,
+          -qtyMilli,
+          nextAvailMilli,
+          Number(inv.reserved_qty_milli ?? inv.reserved_qty * 1000),
+          `POS loose invoice sale (${fromQtyMilli(qtyMilli)} ${product.base_unit})`,
+          actor.id
+        );
+      } else {
+        if (inv.available_qty < qtyInBaseUnit) {
+          throw new AppError(
+            409,
+            `Insufficient stock for ${product.name} (${product.sku}). Available: ${inv.available_qty}, requested: ${qtyInBaseUnit}`
+          );
+        }
+
+        const nextAvailable = Number((inv.available_qty - qtyInBaseUnit).toFixed(4));
+        const nextAvailMilli = Math.round(nextAvailable * 1000);
+        db.prepare(`UPDATE inventory SET available_qty = ?, available_qty_milli = ?, updated_at = datetime('now') WHERE id = ?`).run(
+          nextAvailable,
+          nextAvailMilli,
+          inv.id
+        );
+
+        db.prepare(`
+          INSERT INTO stock_ledger (
+            id, location_id, godown_product_id, product_id, change_type,
+            delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+            qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
+            reference_id, reason, actor_id
+          ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?)
+        `).run(
+          uuidv4(),
+          payload.godownId,
+          inv.godown_product_id,
+          item.productId,
+          -qtyInBaseUnit,
+          nextAvailable,
+          inv.reserved_qty,
+          -qtyMilli,
+          nextAvailMilli,
+          Number(inv.reserved_qty_milli ?? inv.reserved_qty * 1000),
+          `POS invoice sale (${unitType})`,
+          actor.id
         );
       }
-
-      const nextAvailable = Number((inv.available_qty - qtyInBaseUnit).toFixed(4));
-      db.prepare(`UPDATE inventory SET available_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(
-        nextAvailable,
-        inv.id
-      );
-
-      db.prepare(`
-        INSERT INTO stock_ledger (
-          id, location_id, godown_product_id, product_id, change_type,
-          delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
-          reference_id, reason, actor_id
-        ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, NULL, ?, ?)
-      `).run(
-        uuidv4(),
-        payload.godownId,
-        inv.godown_product_id,
-        item.productId,
-        -qtyInBaseUnit,
-        nextAvailable,
-        inv.reserved_qty,
-        `POS invoice sale (${unitType})`,
-        actor.id
-      );
 
       preparedItems.push({
         id: uuidv4(),
@@ -372,8 +463,12 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         sku: product.sku,
         unitType,
         isLoose,
-        qty: item.qty,
+        qty: isProductLoose ? fromQtyMilli(qtyMilli) : item.qty,
         qtyInBaseUnit,
+        qtyMilli,
+        displayUnit: (item as any).displayUnit || unitType,
+        isLooseLine: isProductLoose ? 1 : 0,
+        ratePerBaseUnitPaise: unitPricePaise,
         unitPricePaise,
         hsnCode: rateRow?.hsn_code ?? null,
         gstRatePercent,
@@ -462,9 +557,10 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
     const insertItemStmt = db.prepare(`
       INSERT INTO invoice_items (
         id, invoice_id, product_id, item_rate_id, product_name, sku, unit_type,
-        is_loose, qty, qty_in_base_unit, unit_price_paise, hsn_code, gst_rate_percent,
+        is_loose, qty, qty_in_base_unit, qty_milli, display_unit, is_loose_line, rate_per_base_unit_paise,
+        unit_price_paise, hsn_code, gst_rate_percent,
         tax_amount_paise, line_total_paise
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const it of preparedItems) {
@@ -479,6 +575,10 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         it.isLoose,
         it.qty,
         it.qtyInBaseUnit,
+        it.qtyMilli,
+        it.displayUnit,
+        it.isLooseLine,
+        it.ratePerBaseUnitPaise,
         it.unitPricePaise,
         it.hsnCode,
         it.gstRatePercent,
@@ -680,8 +780,13 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
           product_id: string;
           product_name: string;
           sku: string;
+          is_loose: number;
+          is_loose_line: number;
           qty: number;
+          qty_milli: number | null;
           qty_in_base_unit: number;
+          unit_price_paise: number;
+          rate_per_base_unit_paise: number | null;
           line_total_paise: number;
         }
       | undefined;
@@ -689,11 +794,18 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
     if (!item) throw new AppError(404, 'Invoice item not found');
 
     const prevReturns = db
-      .prepare('SELECT COALESCE(SUM(return_qty), 0) AS returned_qty FROM invoice_returns WHERE invoice_item_id = ?')
-      .get(item.id) as { returned_qty: number };
+      .prepare('SELECT COALESCE(SUM(return_qty), 0) AS returned_qty, COALESCE(SUM(return_qty_milli), 0) AS returned_milli FROM invoice_returns WHERE invoice_item_id = ?')
+      .get(item.id) as { returned_qty: number; returned_milli: number };
+
+    const isLooseItem = item.is_loose_line === 1 || item.is_loose === 1;
+    const origMilli = item.qty_milli ?? Math.round(item.qty_in_base_unit * 1000);
+    const prevReturnedMilli = prevReturns?.returned_milli || Math.round((prevReturns?.returned_qty ?? 0) * 1000);
+    const returnQtyMilli = isLooseItem
+      ? ((payload as any).returnQtyMilli ?? toQtyMilli(payload.returnQty))
+      : Math.round(payload.returnQty * (item.qty_in_base_unit / item.qty) * 1000);
 
     const remainingQty = Number((item.qty - (prevReturns?.returned_qty ?? 0)).toFixed(4));
-    if (payload.returnQty > remainingQty) {
+    if (isLooseItem ? returnQtyMilli > origMilli - prevReturnedMilli : payload.returnQty > remainingQty) {
       throw new AppError(
         400,
         `Return qty (${payload.returnQty}) exceeds remaining returnable qty (${remainingQty})`
@@ -701,8 +813,13 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
     }
 
     const conversionFactor = item.qty_in_base_unit / item.qty;
-    const returnQtyBaseUnit = Number((payload.returnQty * conversionFactor).toFixed(4));
-    const returnValuePaise = Math.round((payload.returnQty / item.qty) * item.line_total_paise);
+    const returnQtyBaseUnit = isLooseItem
+      ? fromQtyMilli(returnQtyMilli)
+      : Number((payload.returnQty * conversionFactor).toFixed(4));
+    const snapshotRatePaise = item.rate_per_base_unit_paise ?? item.unit_price_paise;
+    const returnValuePaise = isLooseItem
+      ? computeLineTotalPaise(returnQtyMilli, snapshotRatePaise)
+      : Math.round((payload.returnQty / item.qty) * item.line_total_paise);
 
     // Due-First Policy: settle outstanding due before issuing cash/UPI/store-credit refund
     const dueDeductedPaise = Math.min(returnValuePaise, invoice.due_amount_paise);
@@ -713,9 +830,9 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
     db.prepare(`
       INSERT INTO invoice_returns (
         id, invoice_id, invoice_item_id, godown_id, customer_id, processed_by,
-        return_qty, return_qty_base_unit, return_value_paise, due_deducted_paise,
+        return_qty, return_qty_base_unit, return_qty_milli, return_value_paise, due_deducted_paise,
         refund_paise, refund_mode, reason
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       returnRecordId,
       invoice.id,
@@ -723,8 +840,9 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
       invoice.godown_id,
       invoice.customer_id,
       actor.id,
-      payload.returnQty,
+      isLooseItem ? fromQtyMilli(returnQtyMilli) : payload.returnQty,
       returnQtyBaseUnit,
+      returnQtyMilli,
       returnValuePaise,
       dueDeductedPaise,
       refundPaise,
@@ -734,15 +852,27 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
 
     // Restore returned stock to target godown
     const inv = db
-      .prepare('SELECT id, godown_product_id, available_qty, reserved_qty FROM inventory WHERE location_id = ? AND product_id = ?')
+      .prepare('SELECT id, godown_product_id, available_qty, reserved_qty, available_qty_milli, reserved_qty_milli FROM inventory WHERE location_id = ? AND product_id = ?')
       .get(invoice.godown_id, item.product_id) as
-      | { id: string; godown_product_id: string; available_qty: number; reserved_qty: number }
+      | {
+          id: string;
+          godown_product_id: string;
+          available_qty: number;
+          reserved_qty: number;
+          available_qty_milli: number;
+          reserved_qty_milli: number;
+        }
       | undefined;
 
     if (inv) {
-      const nextAvailable = Number((inv.available_qty + returnQtyBaseUnit).toFixed(4));
-      db.prepare(`UPDATE inventory SET available_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(
+      const currAvailMilli = Number(inv.available_qty_milli ?? inv.available_qty * 1000);
+      const nextAvailMilli = currAvailMilli + returnQtyMilli;
+      const nextAvailable = isLooseItem
+        ? Math.floor(nextAvailMilli / 1000)
+        : Number((inv.available_qty + returnQtyBaseUnit).toFixed(4));
+      db.prepare(`UPDATE inventory SET available_qty = ?, available_qty_milli = ?, updated_at = datetime('now') WHERE id = ?`).run(
         nextAvailable,
+        nextAvailMilli,
         inv.id
       );
 
@@ -750,16 +880,20 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
         INSERT INTO stock_ledger (
           id, location_id, godown_product_id, product_id, change_type,
           delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+          qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
           reference_id, reason, actor_id
-        ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         uuidv4(),
         invoice.godown_id,
         inv.godown_product_id,
         item.product_id,
-        returnQtyBaseUnit,
+        isLooseItem ? nextAvailable - inv.available_qty : returnQtyBaseUnit,
         nextAvailable,
         inv.reserved_qty,
+        returnQtyMilli,
+        nextAvailMilli,
+        Number(inv.reserved_qty_milli ?? inv.reserved_qty * 1000),
         returnRecordId,
         `Return on ${invoice.invoice_number}: ${payload.reason.trim()}`,
         actor.id

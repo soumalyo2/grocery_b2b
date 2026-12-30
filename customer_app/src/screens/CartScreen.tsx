@@ -50,7 +50,7 @@ export function CartScreen({
     .map(([gpId, qty]) => {
       const product = productMap.get(gpId);
       if (!product) return null;
-      return { product, qty, lineTotalPaise: product.ratePaise * qty };
+      return { product, qty, lineTotalPaise: Math.round(product.ratePaise * qty) };
     })
     .filter(Boolean) as { product: GodownProduct; qty: number; lineTotalPaise: number }[];
 
@@ -159,17 +159,28 @@ export function CartScreen({
                     <View style={styles.controls}>
                       <TouchableOpacity
                         style={styles.ctrlBtn}
-                        onPress={() => onChangeQty(product, Math.max(0, qty - 1))}
+                        onPress={() =>
+                          onChangeQty(
+                            product,
+                            Math.max(0, Number((qty - (product.isLoose ? 0.5 : 1)).toFixed(3)))
+                          )
+                        }
                       >
                         <Ionicons name="remove" size={16} color={THEME.forest} />
                       </TouchableOpacity>
                       <Text style={styles.ctrlQty}>
-                        {qty} {product.salesUnit}
+                        {product.isLoose ? qty.toFixed(3) : qty} {product.salesUnit}
                       </Text>
                       <TouchableOpacity
                         style={styles.ctrlBtn}
                         onPress={() =>
-                          onChangeQty(product, Math.min(product.availableSalesQty, qty + 1))
+                          onChangeQty(
+                            product,
+                            Math.min(
+                              product.availableSalesQty,
+                              Number((qty + (product.isLoose ? 0.5 : 1)).toFixed(3))
+                            )
+                          )
                         }
                       >
                         <Ionicons name="add" size={16} color={THEME.forest} />

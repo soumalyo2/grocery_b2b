@@ -20,6 +20,7 @@ import {
   type ImportMode,
 } from '../services/inventoryUpgradeService';
 import { quarantineOut } from '../services/truckDistributionService';
+import { breakPackToLoose } from '../services/inventoryService';
 import { AppError } from '../services/authService';
 
 export const inventoryRouter = Router();
@@ -43,6 +44,30 @@ function resolveGodown(req: any, res: any): string | null {
   }
   return scoped;
 }
+
+inventoryRouter.post('/break-pack', (req, res, next) => {
+  try {
+    const godownId = resolveGodown(req, res);
+    if (!godownId) return;
+    const schema = z.object({
+      looseProductId: z.string().min(1),
+      packCount: z.number().int().positive(),
+      idempotencyKey: z.string().min(4).max(120).optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const result = breakPackToLoose({
+      godownId,
+      looseProductId: parsed.looseProductId,
+      packCount: parsed.packCount,
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      idempotencyKey: parsed.idempotencyKey,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
 inventoryRouter.get('/', (req, res) => {
   const godownId = resolveGodown(req, res);
@@ -169,7 +194,8 @@ inventoryRouter.post('/receive', (req, res, next) => {
     const parsed = z
       .object({
         sku: z.string().min(1),
-        quantity: z.number().int().positive(),
+        quantity: z.number().positive(),
+        unit_mode: z.enum(['base', 'pack']).optional(),
         reason: z.string().trim().min(2).optional(),
         note: z.string().optional(),
         batch_no: z.string().optional(),
@@ -182,6 +208,7 @@ inventoryRouter.post('/receive', (req, res, next) => {
       sku: parsed.sku,
       mode: 'add',
       quantity: parsed.quantity,
+      unitMode: parsed.unit_mode,
       reason: parsed.reason || 'New Purchase / Received from Supplier',
       note: parsed.note,
       batchNo: parsed.batch_no,
@@ -306,7 +333,8 @@ inventoryRouter.post('/:sku/adjust', (req, res, next) => {
     const parsed = z
       .object({
         mode: z.enum(['add', 'remove', 'set_exact']),
-        quantity: z.number().int().min(0),
+        quantity: z.number().min(0),
+        unit_mode: z.enum(['base', 'pack']).optional(),
         reason: z.string().trim().min(2),
         note: z.string().optional(),
         batch_no: z.string().optional(),
@@ -321,6 +349,7 @@ inventoryRouter.post('/:sku/adjust', (req, res, next) => {
       sku,
       mode: parsed.mode,
       quantity: parsed.quantity,
+      unitMode: parsed.unit_mode,
       reason: parsed.reason,
       note: parsed.note,
       batchNo: parsed.batch_no,

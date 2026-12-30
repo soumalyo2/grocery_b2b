@@ -329,7 +329,7 @@ export function AdminAssistedOrderPage({
     const availBase = Number(prod.stockByGodown?.[godownId] ?? 0);
     if (availBase <= 0 || !rate) return;
     const conv = Number(rate.conversionFactor || 1);
-    const maxUnits = rate.isLoose ? Number((availBase / conv).toFixed(2)) : Math.floor(availBase / conv);
+    const maxUnits = rate.isLoose ? Number((availBase / conv).toFixed(3)) : Math.floor(availBase / conv);
     if (maxUnits <= 0) {
       setError(`Insufficient stock for ${prod.name} (${rate.unitType})`);
       return;
@@ -341,7 +341,7 @@ export function AdminAssistedOrderPage({
       const idx = prev.findIndex((l) => l.key === lineKey);
       if (idx >= 0) {
         const existing = prev[idx];
-        const nextQty = Math.min(maxUnits, Number((existing.qty + addQty).toFixed(2)));
+        const nextQty = Math.min(maxUnits, Number((existing.qty + addQty).toFixed(3)));
         const copy = [...prev];
         copy[idx] = { ...existing, qty: nextQty, maxUnits };
         return copy;
@@ -373,7 +373,7 @@ export function AdminAssistedOrderPage({
       prev
         .map((l) => {
           if (l.key !== lineKey) return l;
-          const clamped = Math.min(l.maxUnits, Math.max(0, Number(nextRaw.toFixed(2))));
+          const clamped = Math.min(l.maxUnits, Math.max(0, Number(nextRaw.toFixed(3))));
           return { ...l, qty: clamped };
         })
         .filter((l) => l.qty > 0)
@@ -1093,6 +1093,42 @@ export function AdminAssistedOrderPage({
                       <div className="tabular" style={{ fontSize: 11, color: 'var(--pos-muted)' }}>
                         {formatSingleUnitLabel(l.unitType, l.conversionFactor, l.baseUnit)} · {formatRupees(l.unitPricePaise)}
                       </div>
+                      {l.isLoose && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                          {(l.baseUnit === 'L'
+                            ? [
+                                { label: '250ml', q: 0.25 },
+                                { label: '500ml', q: 0.5 },
+                                { label: '1L', q: 1 },
+                                { label: '2.5L', q: 2.5 },
+                              ]
+                            : [
+                                { label: '250g', q: 0.25 },
+                                { label: '500g', q: 0.5 },
+                                { label: '1kg', q: 1 },
+                                { label: '2kg', q: 2 },
+                              ]
+                          ).map((chip) => (
+                            <button
+                              key={chip.label}
+                              type="button"
+                              onClick={() => updateLineQty(l.key, chip.q)}
+                              style={{
+                                padding: '2px 6px',
+                                fontSize: 10,
+                                fontWeight: 700,
+                                borderRadius: 999,
+                                border: '1px solid var(--pos-border)',
+                                background: Math.abs(l.qty - chip.q) < 0.001 ? 'var(--pos-navy)' : 'var(--pos-surface)',
+                                color: Math.abs(l.qty - chip.q) < 0.001 ? '#FFFFFF' : 'var(--pos-charcoal)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div
@@ -1107,18 +1143,18 @@ export function AdminAssistedOrderPage({
                       <button
                         type="button"
                         style={{ padding: '3px 6px', border: 'none', background: 'transparent', cursor: 'pointer' }}
-                        onClick={() => updateLineQty(l.key, l.qty - 1)}
+                        onClick={() => updateLineQty(l.key, l.qty - (l.isLoose ? 0.5 : 1))}
                       >
                         <Minus size={11} />
                       </button>
                       <input
                         className="tabular"
                         type="number"
-                        step={l.isLoose ? '0.1' : '1'}
+                        step={l.isLoose ? '0.001' : '1'}
                         value={l.qty}
                         onChange={(e) => updateLineQty(l.key, Number.parseFloat(e.target.value) || 0)}
                         style={{
-                          width: 38,
+                          width: l.isLoose ? 52 : 38,
                           textAlign: 'center',
                           border: 'none',
                           background: 'transparent',
@@ -1131,7 +1167,7 @@ export function AdminAssistedOrderPage({
                         type="button"
                         disabled={l.qty >= l.maxUnits}
                         style={{ padding: '3px 6px', border: 'none', background: 'transparent', cursor: 'pointer' }}
-                        onClick={() => updateLineQty(l.key, l.qty + 1)}
+                        onClick={() => updateLineQty(l.key, l.qty + (l.isLoose ? 0.5 : 1))}
                       >
                         <Plus size={11} />
                       </button>

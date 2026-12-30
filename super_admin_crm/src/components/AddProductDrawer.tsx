@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { crmApi } from '../services/api';
 import { ModalCard } from './ModalCard';
 import { fmtInrPaise, pluralizeUnit } from '../utils/formatters';
+import { LOOSE_CATEGORY_ID } from '../../../shared/constants/catalogue';
 
 const HUBS = [
   { id: 'loc_kolkata', name: 'Kolkata Central', code: 'KOL' },
@@ -43,6 +44,30 @@ export function AddProductDrawer({
   const [rateRupees, setRateRupees] = useState('2950');
   const [minOrderQty, setMinOrderQty] = useState('1');
 
+  // Loose category fields
+  const [packLabel, setPackLabel] = useState('Bag');
+  const [packPriceHelper, setPackPriceHelper] = useState('');
+  const [minLooseQty, setMinLooseQty] = useState('0.25');
+  const [looseStep, setLooseStep] = useState('0.001');
+  const [allowCustomQty, setAllowCustomQty] = useState(true);
+  const [sourceProductId, setSourceProductId] = useState('');
+  const [packagedOptions, setPackagedOptions] = useState<Array<{ productId: string; sku: string; name: string }>>([]);
+
+  const isLoose = !useNewCategory && categoryId === LOOSE_CATEGORY_ID;
+
+  useEffect(() => {
+    if (!isLoose || packagedOptions.length > 0) return;
+    crmApi.getGodownProducts(token, {}).then((res: any) => {
+      const seen = new Map<string, { productId: string; sku: string; name: string }>();
+      for (const it of res.items || []) {
+        if (!it.isLoose && !seen.has(it.productId)) {
+          seen.set(it.productId, { productId: it.productId, sku: it.sku, name: it.name });
+        }
+      }
+      setPackagedOptions(Array.from(seen.values()));
+    }).catch(() => {});
+  }, [isLoose, packagedOptions.length, token]);
+
   const [selectedHubs, setSelectedHubs] = useState<Record<string, boolean>>({
     loc_kolkata: true,
     loc_howrah: true,
@@ -57,17 +82,23 @@ export function AddProductDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const activeAllocations = HUBS.filter((h) => selectedHubs[h.id]).map((h) => ({
-    locationId: h.id,
-    initialStockQty: Math.max(0, Math.trunc(Number(hubStock[h.id]?.stock || 0))),
-    lowStockThreshold: Math.max(0, Math.trunc(Number(hubStock[h.id]?.low || 15))),
-  }));
+  const activeAllocations = HUBS.filter((h) => selectedHubs[h.id]).map((h) => {
+    const stockVal = Math.max(0, Math.trunc(Number(hubStock[h.id]?.stock || 0)));
+    return {
+      locationId: h.id,
+      initialStockQty: stockVal,
+      ...(isLoose ? { initialPackCount: stockVal } : {}),
+      lowStockThreshold: Math.max(0, Math.trunc(Number(hubStock[h.id]?.low || 15))),
+    };
+  });
 
   const factorNum = Math.max(0.1, Number(factorBase || 1));
   const ratePaise = Math.max(0, Math.round(Number(rateRupees || 0) * 100));
-  const perBasePaise = Math.round(ratePaise / factorNum);
+  const perBasePaise = isLoose ? ratePaise : Math.round(ratePaise / factorNum);
   const totalOpeningUnits = activeAllocations.reduce((s, a) => s + a.initialStockQty, 0);
-  const totalOpeningValuePaise = totalOpeningUnits * ratePaise;
+  const totalOpeningValuePaise = isLoose
+    ? totalOpeningUnits * Math.round(factorNum * ratePaise)
+    : totalOpeningUnits * ratePaise;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,10 +120,21 @@ export function AddProductDrawer({
         newCategoryName: useNewCategory ? newCategoryName.trim() : undefined,
         imageKey,
         baseUnit,
-        salesUnit,
-        conversionFactorMillis: Math.round(factorNum * 1000),
+        salesUnit: isLoose ? baseUnit : salesUnit,
+        conversionFactorMillis: isLoose ? 1000 : Math.round(factorNum * 1000),
         ratePaise,
-        minOrderQty: Math.max(1, Math.trunc(Number(minOrderQty || 1))),
+        minOrderQty: isLoose ? 1 : Math.max(1, Math.trunc(Number(minOrderQty || 1))),
+        ...(isLoose
+          ? {
+              isLoose: true,
+              packLabel: packLabel.trim() || 'Bag',
+              packSizeMilli: Math.round(factorNum * 1000),
+              minQtyMilli: Math.max(1, Math.round(Number(minLooseQty || 0.25) * 1000)),
+              qtyStepMilli: Math.max(1, Math.round(Number(looseStep || 0.001) * 1000)),
+              allowCustomQty,
+              sourceProductId: sourceProductId || null,
+            }
+          : {}),
         hubAllocations: activeAllocations,
       });
       onCreated(`Created ${name.trim()} (${sku.trim().toUpperCase()}) across ${activeAllocations.length} hub(s)`);
@@ -198,44 +240,132 @@ export function AddProductDrawer({
 
         <div className="modal-section-card" style={{ display: 'grid', gap: 10 }}>
           <strong style={{ fontSize: 11.5, textTransform: 'uppercase', color: 'var(--pos-muted)' }}>
-            B. Wholesale Pricing & Pack Rules
+            {isLoose ? 'B. Loose Pool & Decimal Pricing Rules' : 'B. Wholesale Pricing & Pack Rules'}
           </strong>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
-            <div style={{ minWidth: 0 }}>
-              <label style={fieldLabelStyle}>Type of Unit *</label>
-              <select className="select" value={salesUnit} onChange={(e) => setSalesUnit(e.target.value)}>
-                {UNIT_OPTIONS.map((u) => (
-                  <option key={u} value={u}>{u}</option>
-                ))}
-              </select>
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <label style={fieldLabelStyle}>Weight / Vol. Unit</label>
-              <select className="select" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value as 'kg' | 'L')}>
-                <option value="kg">kg</option>
-                <option value="L">L</option>
-              </select>
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <label style={fieldLabelStyle}>Size per Unit *</label>
-              <input className="input tabular" type="number" step="0.1" placeholder="25" value={factorBase} onChange={(e) => setFactorBase(e.target.value)} required />
-            </div>
-          </div>
+          {isLoose ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Base Selling Unit *</label>
+                  <select className="select" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value as 'kg' | 'L')}>
+                    <option value="kg">kg (kg / g)</option>
+                    <option value="L">L (L / ml)</option>
+                  </select>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Container / Pack Label *</label>
+                  <select className="select" value={packLabel} onChange={(e) => setPackLabel(e.target.value)}>
+                    {['Bag', 'Tin', 'Drum', 'Sack', 'Can'].map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Size per {packLabel} ({baseUnit}) *</label>
+                  <input className="input tabular" type="number" step="0.1" placeholder="25" value={factorBase} onChange={(e) => setFactorBase(e.target.value)} required />
+                </div>
+              </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <div style={{ minWidth: 0 }}>
-              <label style={fieldLabelStyle}>Wholesale Price (₹ / {salesUnit}) *</label>
-              <input className="input tabular" type="number" step="0.01" placeholder="2950" value={rateRupees} onChange={(e) => setRateRupees(e.target.value)} required />
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <label style={fieldLabelStyle}>Min. Order Qty (MOQ) *</label>
-              <input className="input tabular" type="number" min="1" placeholder="1" value={minOrderQty} onChange={(e) => setMinOrderQty(e.target.value)} required />
-            </div>
-          </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Rate per {baseUnit} (₹/{baseUnit}) *</label>
+                  <input className="input tabular" type="number" step="0.01" placeholder="60" value={rateRupees} onChange={(e) => setRateRupees(e.target.value)} required />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Pack Price Helper (₹/{packLabel} → auto-calc)</label>
+                  <input
+                    className="input tabular"
+                    type="number"
+                    step="0.01"
+                    placeholder={`e.g. ${Math.round(factorNum * Number(rateRupees || 0))}`}
+                    value={packPriceHelper}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPackPriceHelper(val);
+                      const num = Number(val);
+                      if (Number.isFinite(num) && num > 0 && factorNum > 0) {
+                        setRateRupees((num / factorNum).toFixed(2));
+                      }
+                    }}
+                  />
+                </div>
+              </div>
 
-          <div className="pill badge-preparing tabular" style={{ justifyContent: 'center', padding: '6px 12px' }}>
-            {factorNum} {baseUnit} {salesUnit} · {fmtInrPaise(perBasePaise)}/{baseUnit} = {fmtInrPaise(ratePaise)}/{salesUnit}
-          </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, alignItems: 'end' }}>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Min Buy Qty ({baseUnit}) *</label>
+                  <input className="input tabular" type="number" step="0.05" value={minLooseQty} onChange={(e) => setMinLooseQty(e.target.value)} required />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Step Increment</label>
+                  <select className="select" value={looseStep} onChange={(e) => setLooseStep(e.target.value)}>
+                    <option value="0.001">Any gram/ml (0.001)</option>
+                    <option value="0.1">0.1 {baseUnit}</option>
+                    <option value="0.25">0.25 {baseUnit}</option>
+                    <option value="0.5">0.5 {baseUnit}</option>
+                    <option value="1">1 {baseUnit}</option>
+                  </select>
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, paddingBottom: 8, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={allowCustomQty} onChange={(e) => setAllowCustomQty(e.target.checked)} />
+                  Allow custom decimal qty
+                </label>
+              </div>
+
+              <div style={{ minWidth: 0 }}>
+                <label style={fieldLabelStyle}>Linked Packaged SKU (Optional — for Break Open Pack)</label>
+                <select className="select" value={sourceProductId} onChange={(e) => setSourceProductId(e.target.value)}>
+                  <option value="">None (Standalone Loose Pool)</option>
+                  {packagedOptions.map((p) => (
+                    <option key={p.productId} value={p.productId}>{p.sku} — {p.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="pill badge-preparing tabular" style={{ justifyContent: 'center', padding: '6px 12px' }}>
+                1 {packLabel} = {factorNum} {baseUnit} · {fmtInrPaise(ratePaise)}/{baseUnit} ({fmtInrPaise(Math.round(factorNum * ratePaise))}/{packLabel} eq.)
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Type of Unit *</label>
+                  <select className="select" value={salesUnit} onChange={(e) => setSalesUnit(e.target.value)}>
+                    {UNIT_OPTIONS.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Weight / Vol. Unit</label>
+                  <select className="select" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value as 'kg' | 'L')}>
+                    <option value="kg">kg</option>
+                    <option value="L">L</option>
+                  </select>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Size per Unit *</label>
+                  <input className="input tabular" type="number" step="0.1" placeholder="25" value={factorBase} onChange={(e) => setFactorBase(e.target.value)} required />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Wholesale Price (₹ / {salesUnit}) *</label>
+                  <input className="input tabular" type="number" step="0.01" placeholder="2950" value={rateRupees} onChange={(e) => setRateRupees(e.target.value)} required />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <label style={fieldLabelStyle}>Min. Order Qty (MOQ) *</label>
+                  <input className="input tabular" type="number" min="1" placeholder="1" value={minOrderQty} onChange={(e) => setMinOrderQty(e.target.value)} required />
+                </div>
+              </div>
+
+              <div className="pill badge-preparing tabular" style={{ justifyContent: 'center', padding: '6px 12px' }}>
+                {factorNum} {baseUnit} {salesUnit} · {fmtInrPaise(perBasePaise)}/{baseUnit} = {fmtInrPaise(ratePaise)}/{salesUnit}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="modal-section-card" style={{ display: 'grid', gap: 10 }}>

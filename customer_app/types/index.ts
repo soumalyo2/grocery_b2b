@@ -82,6 +82,13 @@ export interface GodownProduct {
   reservedSalesQty: number;
   lowStockThreshold: number;
   isLowStock: boolean;
+  isLoose?: boolean;
+  packLabel?: string | null;
+  packSizeMilli?: number | null;
+  minQtyMilli?: number | null;
+  qtyStepMilli?: number | null;
+  allowCustomQty?: boolean;
+  availableQtyMilli?: number;
   description: string;
   imageKey: string;
   otherGodownsStock?: OtherGodownStock[];
