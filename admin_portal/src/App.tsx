@@ -199,7 +199,7 @@ export default function App() {
   };
 
   if (booting) return <div style={{ padding: 40, textAlign: 'center' }}>Loading Godown Admin Portal...</div>;
-  if (!token || !user) return <LoginPage onLogin={handleLogin} />;
+  if (!token || !user) return <LoginPage onLogin={handleLogin} themeMode={themeMode} onChangeThemeMode={setThemeMode} />;
   if (user.role === 'GODOWN_STAFF') {
     return <GodownStaffPortal token={token} user={user} onLogout={handleLogout} />;
   }

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { UserDto } from '../../shared/types';
 import { API_URL, setOnUnauthorized, staffAuthApi, staffPosApi, type PosGodown } from './services/api';
-import { LoginPage } from './pages/LoginPage';
+import { AuthShell, LoginPage } from './pages/LoginPage';
 import { PosHomePage, type PosLauncherAction } from './pages/PosHomePage';
 import { PosBillingPage } from './pages/PosBillingPage';
 import { InvoicesPage } from './pages/InvoicesPage';
@@ -269,6 +269,8 @@ export function App() {
     return (
       <LoginPage
         sessionNotice={sessionNotice}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
         onSuccess={(newToken, loggedInUser) => {
           localStorage.setItem(TOKEN_KEY, newToken);
           setSessionNotice(null);
@@ -316,76 +318,81 @@ export function App() {
     };
 
     return (
-      <div
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 20,
-          background: 'var(--pos-bg)',
-        }}
-      >
-        <form
-          onSubmit={handlePasswordUpdate}
-          noValidate
-          className="card"
-          style={{ width: '100%', maxWidth: 440, padding: 28, display: 'grid', gap: 12 }}
-        >
-          <div style={{ fontWeight: 800, fontSize: 17, color: 'var(--pos-navy)' }}>
+      <AuthShell themeMode={themeMode} onChangeThemeMode={setThemeMode}>
+        <form onSubmit={handlePasswordUpdate} noValidate>
+          <h2 style={{ fontSize: 20, fontWeight: 800, margin: '0 0 6px', color: 'var(--pos-charcoal)' }}>
             Change Temporary Password
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--pos-muted)', lineHeight: 1.45 }}>
+          </h2>
+          <p style={{ fontSize: 12.5, color: 'var(--pos-muted)', margin: '0 0 18px', lineHeight: 1.45 }}>
             Signed in as <strong>{user.name}</strong> ({user.staffCode || user.phone}) · {godownName}.
             You must set a new personal password before opening the POS counter.
-          </div>
+          </p>
+
           {pwdError && (
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--pos-due)' }}>{pwdError}</div>
+            <div className="auth-error" role="alert">
+              {pwdError}
+            </div>
           )}
-          <div>
-            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+
+          <div className="auth-field">
+            <label className="auth-label" htmlFor="temp-current-pwd">
               Current / Temporary Password *
             </label>
-            <input
-              className="input"
-              type="password"
-              value={currentPwd}
-              onChange={(e) => setCurrentPwd(e.target.value)}
-              autoFocus
-            />
+            <div className="auth-input-wrap">
+              <input
+                id="temp-current-pwd"
+                type="password"
+                autoComplete="current-password"
+                className="auth-input-raw"
+                value={currentPwd}
+                onChange={(e) => setCurrentPwd(e.target.value)}
+                autoFocus
+              />
+            </div>
           </div>
-          <div>
-            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+
+          <div className="auth-field">
+            <label className="auth-label" htmlFor="temp-new-pwd">
               New Password (min 8 characters) *
             </label>
-            <input
-              className="input"
-              type="password"
-              value={newPwd}
-              onChange={(e) => setNewPwd(e.target.value)}
-            />
+            <div className="auth-input-wrap">
+              <input
+                id="temp-new-pwd"
+                type="password"
+                autoComplete="new-password"
+                className="auth-input-raw"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+              />
+            </div>
           </div>
-          <div>
-            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+
+          <div className="auth-field" style={{ marginBottom: 18 }}>
+            <label className="auth-label" htmlFor="temp-confirm-pwd">
               Confirm New Password *
             </label>
-            <input
-              className="input"
-              type="password"
-              value={confirmPwd}
-              onChange={(e) => setConfirmPwd(e.target.value)}
-            />
+            <div className="auth-input-wrap">
+              <input
+                id="temp-confirm-pwd"
+                type="password"
+                autoComplete="new-password"
+                className="auth-input-raw"
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
+              />
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+
+          <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" className="btn btn-secondary" onClick={() => void handleLogout()}>
               Logout
             </button>
-            <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={pwdSaving}>
+            <button type="submit" className="auth-submit-btn" style={{ flex: 1 }} disabled={pwdSaving}>
               {pwdSaving ? 'Updating...' : 'Update Password & Open POS'}
             </button>
           </div>
         </form>
-      </div>
+      </AuthShell>
     );
   }
 

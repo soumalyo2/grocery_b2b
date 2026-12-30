@@ -241,7 +241,7 @@ export default function App() {
   };
 
   if (booting) return <div style={{ padding: 40, textAlign: 'center' }}>Loading Super Admin CRM...</div>;
-  if (!token || !user) return <LoginPage onLogin={handleLogin} />;
+  if (!token || !user) return <LoginPage onLogin={handleLogin} themeMode={themeMode} onChangeThemeMode={setThemeMode} />;
 
   const groups: {
     id: string;
