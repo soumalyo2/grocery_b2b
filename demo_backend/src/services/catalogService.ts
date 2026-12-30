@@ -4,9 +4,21 @@ import { AppError } from './authService';
 import { recordAudit } from './auditService';
 import { sseHub } from './sseHub';
 import { computeRatePerBaseUnitPaise } from '../../../shared/validation';
+import { fromQtyMilli } from '../../../shared/utils/looseQty';
+import { LOOSE_CATEGORY_ID } from '../../../shared/constants/catalogue';
 import type { CategoryDto, GodownProductDto } from '../../../shared/types';
 
 function mapGodownProduct(r: any): GodownProductDto {
+  const isLoose = r.is_loose === 1;
+  const availableMilli = isLoose
+    ? Number(r.available_qty_milli ?? r.available_qty * 1000)
+    : Number(r.available_qty ?? 0) * 1000;
+  const reservedMilli = isLoose
+    ? Number(r.reserved_qty_milli ?? r.reserved_qty * 1000)
+    : Number(r.reserved_qty ?? 0) * 1000;
+  const availableSalesQty = isLoose ? fromQtyMilli(availableMilli) : r.available_qty;
+  const reservedSalesQty = isLoose ? fromQtyMilli(reservedMilli) : r.reserved_qty;
+
   return {
     godownProductId: r.godown_product_id,
     productId: r.product_id,
@@ -20,20 +32,33 @@ function mapGodownProduct(r: any): GodownProductDto {
     baseUnit: r.base_unit,
     salesUnit: r.sales_unit,
     conversionFactorMillis: r.conversion_factor_millis,
-    allowFractionalSalesUnit: r.allow_fractional_sales_unit === 1,
+    allowFractionalSalesUnit: isLoose || r.allow_fractional_sales_unit === 1,
     minOrderQty: r.min_order_qty,
     maxOrderQty: r.max_order_qty,
     shippingWeightGrams: r.shipping_weight_grams,
     ratePaise: r.rate_paise,
-    ratePerBaseUnitPaise: computeRatePerBaseUnitPaise(r.rate_paise, r.conversion_factor_millis),
+    ratePerBaseUnitPaise: isLoose
+      ? r.rate_paise
+      : computeRatePerBaseUnitPaise(r.rate_paise, r.conversion_factor_millis),
     isEnabled: r.is_enabled === 1,
     isGlobalActive: r.is_global_active === 1,
-    availableSalesQty: r.available_qty,
-    reservedSalesQty: r.reserved_qty,
+    availableSalesQty,
+    reservedSalesQty,
     lowStockThreshold: r.low_stock_threshold,
-    isLowStock: r.available_qty <= r.low_stock_threshold,
+    isLowStock: isLoose
+      ? availableMilli <= Number(r.low_stock_threshold || 0) * 1000
+      : r.available_qty <= r.low_stock_threshold,
     description: r.description,
     imageKey: r.image_key,
+    isLoose,
+    packLabel: r.pack_label ?? null,
+    packSizeMilli: r.pack_size_milli ?? null,
+    minQtyMilli: r.min_qty_milli ?? null,
+    qtyStepMilli: r.qty_step_milli ?? null,
+    allowCustomQty: r.allow_custom_qty !== 0,
+    sourceProductId: r.source_product_id ?? null,
+    availableQtyMilli: availableMilli,
+    reservedQtyMilli: reservedMilli,
   };
 }
 
@@ -99,9 +124,10 @@ export function listGodownProducts(filters: {
         gp.allow_fractional_sales_unit, gp.min_order_qty, gp.max_order_qty,
         gp.shipping_weight_grams, gp.rate_paise, gp.is_enabled,
         p.sku, p.name, p.variety, p.category_id, p.description, p.image_key, p.is_active as is_global_active,
+        p.is_loose, p.pack_label, p.pack_size_milli, p.min_qty_milli, p.qty_step_milli, p.allow_custom_qty, p.source_product_id,
         c.name as category_name,
         l.name as location_name,
-        i.available_qty, i.reserved_qty, i.low_stock_threshold
+        i.available_qty, i.reserved_qty, i.available_qty_milli, i.reserved_qty_milli, i.low_stock_threshold
       FROM godown_products gp
       JOIN products p ON gp.product_id = p.id
       JOIN categories c ON p.category_id = c.id
@@ -367,8 +393,15 @@ export function createGodownScopedProduct(
     shippingWeightGrams?: number;
     description: string;
     imageKey: string;
+    isLoose?: boolean;
+    packLabel?: string | null;
+    packSizeMilli?: number | null;
+    minQtyMilli?: number | null;
+    qtyStepMilli?: number | null;
+    allowCustomQty?: boolean;
+    sourceProductId?: string | null;
     idempotencyKey?: string;
-    allocations: { locationId: string; initialStockQty: number; lowStockThreshold: number }[];
+    allocations: { locationId: string; initialStockQty: number; initialBaseQtyMilli?: number; initialPackCount?: number; lowStockThreshold: number }[];
   },
   actor: { id: string; role: 'SUPER_ADMIN' | 'LOCATION_ADMIN'; locationId: string | null }
 ): { productId: string; sku: string; items: GodownProductDto[] } {
@@ -391,7 +424,10 @@ export function createGodownScopedProduct(
   }
 
   // Deduplicate allocations by locationId
-  const uniqueAllocs = new Map<string, { locationId: string; initialStockQty: number; lowStockThreshold: number }>();
+  const uniqueAllocs = new Map<
+    string,
+    { locationId: string; initialStockQty: number; initialBaseQtyMilli?: number; initialPackCount?: number; lowStockThreshold: number }
+  >();
   for (const a of input.allocations) {
     uniqueAllocs.set(a.locationId, a);
   }
@@ -462,11 +498,39 @@ export function createGodownScopedProduct(
     }
 
     productId = `prod_${uuidv4().slice(0, 8)}`;
-    const shipWeight = input.shippingWeightGrams ?? input.conversionFactorMillis;
+    const isLoose = Boolean(input.isLoose || resolvedCategoryId === LOOSE_CATEGORY_ID);
+    const packLabel = isLoose ? (input.packLabel?.trim() || 'Bag') : null;
+    const packSizeMilli = isLoose ? (input.packSizeMilli || input.conversionFactorMillis || 25000) : null;
+    const minQtyMilli = isLoose ? (input.minQtyMilli || 250) : 250;
+    const qtyStepMilli = isLoose ? (input.qtyStepMilli || 1) : 1;
+    const allowCustomQty = isLoose ? (input.allowCustomQty !== false ? 1 : 0) : 1;
+    const sourceProductId = isLoose && input.sourceProductId ? input.sourceProductId : null;
+
+    if (isLoose) {
+      if (!packSizeMilli || packSizeMilli <= 0) {
+        throw new AppError(400, 'Pack size must be greater than 0 for Loose products');
+      }
+      if (minQtyMilli <= 0 || minQtyMilli > packSizeMilli) {
+        throw new AppError(400, 'Minimum buy quantity must be between 0 and pack size');
+      }
+      if (sourceProductId) {
+        const srcProd = db.prepare('SELECT id, is_loose FROM products WHERE id = ?').get(sourceProductId) as any;
+        if (!srcProd || srcProd.is_loose === 1) {
+          throw new AppError(400, 'Linked source packaged SKU must be a valid non-loose product');
+        }
+      }
+    }
+
+    const salesUnit = isLoose ? input.baseUnit : input.salesUnit;
+    const convMillis = isLoose ? 1000 : input.conversionFactorMillis;
+    const shipWeight = input.shippingWeightGrams ?? convMillis;
 
     db.prepare(`
-      INSERT INTO products (id, sku, name, variety, category_id, base_unit, description, image_key, is_active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      INSERT INTO products (
+        id, sku, name, variety, category_id, base_unit, description, image_key, is_active,
+        is_loose, pack_label, pack_size_milli, min_qty_milli, qty_step_milli, allow_custom_qty, source_product_id
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       productId,
       input.sku,
@@ -475,38 +539,57 @@ export function createGodownScopedProduct(
       resolvedCategoryId,
       input.baseUnit,
       input.description || `B2B wholesale listing for ${input.name}`,
-      input.imageKey
+      input.imageKey,
+      isLoose ? 1 : 0,
+      packLabel,
+      packSizeMilli,
+      minQtyMilli,
+      qtyStepMilli,
+      allowCustomQty,
+      sourceProductId
     );
 
     const insGp = db.prepare(`
       INSERT INTO godown_products (
         id, location_id, product_id, sales_unit, base_unit, conversion_factor_millis,
         allow_fractional_sales_unit, min_order_qty, max_order_qty, shipping_weight_grams, rate_paise, is_enabled
-      ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 1)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
     `);
     const insInv = db.prepare(`
       INSERT INTO inventory (
-        id, godown_product_id, location_id, product_id, available_qty, reserved_qty, low_stock_threshold
-      ) VALUES (?, ?, ?, ?, ?, 0, ?)
+        id, godown_product_id, location_id, product_id, available_qty, reserved_qty,
+        available_qty_milli, reserved_qty_milli, low_stock_threshold
+      ) VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?)
     `);
     const insLedger = db.prepare(`
       INSERT INTO stock_ledger (
         id, location_id, godown_product_id, product_id, change_type,
         delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+        qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli,
         reference_id, reason, actor_id
-      ) VALUES (?, ?, ?, ?, 'SEED', ?, 0, ?, 0, NULL, 'Initial godown product stock', ?)
+      ) VALUES (?, ?, ?, ?, 'SEED', ?, 0, ?, 0, ?, ?, 0, NULL, 'Initial godown product stock', ?)
     `);
 
     for (const alloc of allocations) {
       const loc = locRows.get(alloc.locationId)!;
       const gpId = `gp_${loc.code.toLowerCase()}_${productId}`;
+      const initMilli = isLoose
+        ? alloc.initialBaseQtyMilli !== undefined
+          ? alloc.initialBaseQtyMilli
+          : alloc.initialPackCount !== undefined
+          ? alloc.initialPackCount * (packSizeMilli || 1000)
+          : alloc.initialStockQty * (packSizeMilli || 1000)
+        : alloc.initialStockQty * 1000;
+      const initInt = isLoose ? Math.floor(initMilli / 1000) : alloc.initialStockQty;
+
       insGp.run(
         gpId,
         alloc.locationId,
         productId,
-        input.salesUnit,
+        salesUnit,
         input.baseUnit,
-        input.conversionFactorMillis,
+        convMillis,
+        isLoose ? 1 : 0,
         input.minOrderQty,
         input.maxOrderQty,
         shipWeight,
@@ -517,7 +600,8 @@ export function createGodownScopedProduct(
         gpId,
         alloc.locationId,
         productId,
-        alloc.initialStockQty,
+        initInt,
+        initMilli,
         alloc.lowStockThreshold
       );
       insLedger.run(
@@ -525,8 +609,10 @@ export function createGodownScopedProduct(
         alloc.locationId,
         gpId,
         productId,
-        alloc.initialStockQty,
-        alloc.initialStockQty,
+        initInt,
+        initInt,
+        initMilli,
+        initMilli,
         actor.id
       );
 

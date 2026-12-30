@@ -38,11 +38,12 @@ export function getDashboardMetrics(locationId?: string | null) {
     .prepare(`
       SELECT
         COUNT(*) as totalSkus,
-        SUM(CASE WHEN i.available_qty <= i.low_stock_threshold THEN 1 ELSE 0 END) as lowStockCount,
-        COALESCE(SUM(i.available_qty * gp.rate_paise), 0) as inventoryValuePaise,
-        COALESCE(SUM(i.reserved_qty * gp.rate_paise), 0) as reservedValuePaise
+        SUM(CASE WHEN (CASE WHEN p.is_loose = 1 THEN i.available_qty_milli ELSE i.available_qty * 1000 END) <= i.low_stock_threshold * 1000 THEN 1 ELSE 0 END) as lowStockCount,
+        COALESCE(SUM(CASE WHEN p.is_loose = 1 THEN ROUND((i.available_qty_milli * gp.rate_paise) / 1000.0) ELSE i.available_qty * gp.rate_paise END), 0) as inventoryValuePaise,
+        COALESCE(SUM(CASE WHEN p.is_loose = 1 THEN ROUND((i.reserved_qty_milli * gp.rate_paise) / 1000.0) ELSE i.reserved_qty * gp.rate_paise END), 0) as reservedValuePaise
       FROM inventory i
       JOIN godown_products gp ON i.godown_product_id = gp.id
+      JOIN products p ON i.product_id = p.id
       WHERE gp.is_enabled = 1 ${locationId ? 'AND i.location_id = ?' : ''}
     `)
     .get(...locParams) as any;

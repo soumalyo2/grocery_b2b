@@ -98,7 +98,7 @@ export function runSeed(): void {
     }
 
     // Categories
-    const insertCat = db.prepare('INSERT INTO categories (id, name, slug, sort_order) VALUES (?, ?, ?, ?)');
+    const insertCat = db.prepare('INSERT OR IGNORE INTO categories (id, name, slug, sort_order) VALUES (?, ?, ?, ?)');
     for (const cat of DEMO_CATEGORIES) {
       insertCat.run(cat.id, cat.name, cat.slug, cat.sortOrder);
     }

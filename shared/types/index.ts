@@ -14,7 +14,7 @@ export type BookingStatus =
   | 'CANCELLATION_REQUESTED'
   | 'CANCELLED';
 
-export type BaseUnit = 'kg' | 'L';
+export type BaseUnit = 'kg' | 'L' | 'pcs';
 
 export interface LocationDto {
   id: string;
@@ -118,6 +118,15 @@ export interface GodownProductDto {
   isLowStock: boolean;
   description: string;
   imageKey: string;
+  isLoose?: boolean;
+  packLabel?: string | null;
+  packSizeMilli?: number | null;
+  minQtyMilli?: number | null;
+  qtyStepMilli?: number | null;
+  allowCustomQty?: boolean;
+  sourceProductId?: string | null;
+  availableQtyMilli?: number;
+  reservedQtyMilli?: number;
   otherGodownsStock?: OtherGodownStockDto[];
 }
 
@@ -157,6 +166,10 @@ export interface BookingItemDto {
   ratePaiseSnapshot: number;
   qty: number;
   baseUnitQtyMillis: number;
+  qtyMilli?: number | null;
+  displayUnit?: string | null;
+  isLooseLine?: boolean;
+  ratePerBaseUnitPaise?: number | null;
   shippingWeightGrams: number;
   lineTotalPaise: number;
 }

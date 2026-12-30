@@ -58,7 +58,9 @@ export const createBookingSchema = z.object({
     .array(
       z.object({
         godownProductId: z.string().min(1),
-        qty: z.number().int().positive(),
+        qty: z.number().positive(),
+        qtyMilli: z.number().int().positive().optional(),
+        displayUnit: z.string().max(12).optional().nullable(),
         expectedRatePaise: z.number().int().nonnegative().optional(),
         expectedConversionMillis: z.number().int().positive().optional(),
       })
@@ -187,19 +189,28 @@ export const createGodownScopedProductSchema = z.object({
   newCategoryName: z.string().trim().min(2).max(80).optional(),
   salesUnit: z.string().trim().min(1).max(30).default('Bag'),
   baseUnit: z.enum(['kg', 'L']).default('kg'),
-  conversionFactorMillis: z.number().int().positive('Conversion factor must be > 0'),
+  conversionFactorMillis: z.number().int().positive('Conversion factor must be > 0').default(1000),
   ratePaise: z.number().int().positive('Rate must be > 0'),
   minOrderQty: z.number().int().positive().default(1),
   maxOrderQty: z.number().int().positive().default(500),
   shippingWeightGrams: z.number().int().nonnegative().optional(),
   description: z.string().max(500).default(''),
   imageKey: z.string().max(60).default('staples'),
+  isLoose: z.boolean().optional(),
+  packLabel: z.string().trim().max(30).optional().nullable(),
+  packSizeMilli: z.number().int().positive().optional().nullable(),
+  minQtyMilli: z.number().int().positive().optional().nullable(),
+  qtyStepMilli: z.number().int().positive().optional().nullable(),
+  allowCustomQty: z.boolean().optional(),
+  sourceProductId: z.string().trim().optional().nullable(),
   idempotencyKey: z.string().min(4).max(120).optional(),
   allocations: z
     .array(
       z.object({
         locationId: z.string().min(1),
-        initialStockQty: z.number().int().nonnegative(),
+        initialStockQty: z.number().int().nonnegative().default(0),
+        initialBaseQtyMilli: z.number().int().nonnegative().optional(),
+        initialPackCount: z.number().int().nonnegative().optional(),
         lowStockThreshold: z.number().int().nonnegative().default(15),
       })
     )

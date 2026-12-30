@@ -173,6 +173,185 @@ export function transferGodownStock(input: {
   sseHub.broadcast({ type: 'STOCK_UPDATED', locationId: input.toLocationId, timestamp: new Date().toISOString() });
 }
 
+export function breakPackToLoose(input: {
+  godownId: string;
+  looseProductId: string;
+  packCount: number;
+  actorId: string;
+  actorRole: UserRole;
+  idempotencyKey?: string;
+}) {
+  if (!Number.isInteger(input.packCount) || input.packCount <= 0) {
+    throw new AppError(400, 'packCount must be a positive integer');
+  }
+  const db = getDb();
+
+  let result: {
+    looseProductId: string;
+    sourceProductId: string;
+    packCount: number;
+    addedMilli: number;
+    looseAvailableMilli: number;
+    sourceAvailableQty: number;
+    alreadyExisted?: boolean;
+  } | null = null;
+
+  db.transaction(() => {
+    if (input.idempotencyKey) {
+      const idem = db
+        .prepare('SELECT entity_id FROM idempotency_records WHERE key = ?')
+        .get(input.idempotencyKey) as { entity_id: string } | undefined;
+      if (idem) {
+        const parsed = JSON.parse(idem.entity_id);
+        result = { ...parsed, alreadyExisted: true };
+        return;
+      }
+    }
+
+    const looseProd = db
+      .prepare('SELECT * FROM products WHERE id = ?')
+      .get(input.looseProductId) as any;
+    if (!looseProd || looseProd.is_loose !== 1) {
+      throw new AppError(400, 'Target product is not a Loose SKU');
+    }
+    if (!looseProd.source_product_id) {
+      throw new AppError(400, `Loose SKU ${looseProd.sku} has no linked packaged source_product_id`);
+    }
+    const packSizeMilli = Number(looseProd.pack_size_milli || 0);
+    if (!(packSizeMilli > 0)) {
+      throw new AppError(400, `Loose SKU ${looseProd.sku} has invalid pack_size_milli`);
+    }
+
+    const srcInv = db
+      .prepare('SELECT * FROM inventory WHERE location_id = ? AND product_id = ?')
+      .get(input.godownId, looseProd.source_product_id) as any;
+    const looseInv = db
+      .prepare('SELECT * FROM inventory WHERE location_id = ? AND product_id = ?')
+      .get(input.godownId, input.looseProductId) as any;
+
+    if (!srcInv || !looseInv) {
+      throw new AppError(404, 'Packaged source or Loose pool inventory record not found in this godown');
+    }
+
+    if (srcInv.available_qty < input.packCount) {
+      throw new AppError(
+        409,
+        `Insufficient packaged stock to break open. Available: ${srcInv.available_qty}, requested: ${input.packCount}`
+      );
+    }
+
+    const addedMilli = input.packCount * packSizeMilli;
+    const nextSrcAvail = srcInv.available_qty - input.packCount;
+    const nextSrcAvailMilli = nextSrcAvail * 1000;
+    const currLooseMilli = Number(looseInv.available_qty_milli ?? looseInv.available_qty * 1000);
+    const nextLooseMilli = currLooseMilli + addedMilli;
+    const nextLooseInt = Math.floor(nextLooseMilli / 1000);
+    const refId = uuidv4();
+
+    db.prepare(`
+      UPDATE inventory
+      SET available_qty = ?, available_qty_milli = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(nextSrcAvail, nextSrcAvailMilli, srcInv.id);
+
+    db.prepare(`
+      UPDATE inventory
+      SET available_qty = ?, available_qty_milli = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(nextLooseInt, nextLooseMilli, looseInv.id);
+
+    db.prepare(`
+      INSERT INTO stock_ledger (
+        id, location_id, godown_product_id, product_id, change_type,
+        delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+        qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli, ledger_subtype,
+        reference_id, reason, actor_id
+      ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?, 'PACK_BREAK_OUT', ?, ?, ?)
+    `).run(
+      uuidv4(),
+      input.godownId,
+      srcInv.godown_product_id,
+      looseProd.source_product_id,
+      -input.packCount,
+      nextSrcAvail,
+      srcInv.reserved_qty,
+      -(input.packCount * 1000),
+      nextSrcAvailMilli,
+      Number(srcInv.reserved_qty_milli ?? srcInv.reserved_qty * 1000),
+      refId,
+      `PACK_BREAK_OUT to ${looseProd.sku} (${input.packCount} pack(s))`,
+      input.actorId
+    );
+
+    db.prepare(`
+      INSERT INTO stock_ledger (
+        id, location_id, godown_product_id, product_id, change_type,
+        delta_available_qty, delta_reserved_qty, after_available_qty, after_reserved_qty,
+        qty_delta_milli, after_available_qty_milli, after_reserved_qty_milli, ledger_subtype,
+        reference_id, reason, actor_id
+      ) VALUES (?, ?, ?, ?, 'ADJUSTMENT', ?, 0, ?, ?, ?, ?, ?, 'PACK_BREAK_IN', ?, ?, ?)
+    `).run(
+      uuidv4(),
+      input.godownId,
+      looseInv.godown_product_id,
+      input.looseProductId,
+      nextLooseInt - looseInv.available_qty,
+      nextLooseInt,
+      looseInv.reserved_qty,
+      addedMilli,
+      nextLooseMilli,
+      Number(looseInv.reserved_qty_milli ?? looseInv.reserved_qty * 1000),
+      refId,
+      `PACK_BREAK_IN from ${input.packCount} pack(s) (+${(addedMilli / 1000).toFixed(3)} ${looseProd.base_unit})`,
+      input.actorId
+    );
+
+    recordAudit({
+      actorId: input.actorId,
+      actorRole: input.actorRole,
+      locationId: input.godownId,
+      action: 'PACK_BROKEN_TO_LOOSE',
+      entityType: 'INVENTORY',
+      entityId: refId,
+      details: {
+        looseProductId: input.looseProductId,
+        sourceProductId: looseProd.source_product_id,
+        packCount: input.packCount,
+        addedMilli,
+        looseAvailableMilli: nextLooseMilli,
+        sourceAvailableQty: nextSrcAvail,
+      },
+    });
+
+    result = {
+      looseProductId: input.looseProductId,
+      sourceProductId: looseProd.source_product_id,
+      packCount: input.packCount,
+      addedMilli,
+      looseAvailableMilli: nextLooseMilli,
+      sourceAvailableQty: nextSrcAvail,
+    };
+
+    if (input.idempotencyKey) {
+      db.prepare('INSERT OR IGNORE INTO idempotency_records (key, entity_type, entity_id) VALUES (?, ?, ?)').run(
+        input.idempotencyKey,
+        'BREAK_PACK',
+        JSON.stringify(result)
+      );
+    }
+  })();
+
+  if (result && !(result as any).alreadyExisted) {
+    sseHub.broadcast({
+      type: 'STOCK_UPDATED',
+      locationId: input.godownId,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  return result!;
+}
+
 export function listStockLedger(filters: { locationId?: string | null; limit?: number }) {
   const db = getDb();
   const where = filters.locationId ? 'WHERE sl.location_id = ?' : '';

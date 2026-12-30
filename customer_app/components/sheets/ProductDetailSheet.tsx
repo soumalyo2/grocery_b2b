@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Linking, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ProductVisual } from '../ProductVisual';
 import { LAYOUT, THEME, formatBaseQty, formatRupees, formatSalesAndBase } from '../../src/theme';
@@ -23,25 +23,53 @@ export function ProductDetailSheet({
   onSwitchGodown,
 }: Props) {
   const [draftQty, setDraftQty] = useState(1);
+  const [looseSubUnit, setLooseSubUnit] = useState<'base' | 'sub'>('base');
+  const [looseInput, setLooseInput] = useState('1');
+
+  const isLoose = Boolean(product?.isLoose);
+  const minLooseQty = Number(((product?.minQtyMilli ?? 250) / 1000).toFixed(3));
+  const effectiveMin = isLoose ? minLooseQty : (product?.minOrderQty ?? 1);
 
   useEffect(() => {
     if (product) {
-      setDraftQty(currentCartQty > 0 ? currentCartQty : Math.min(product.minOrderQty, Math.max(1, product.availableSalesQty)));
+      const initial = currentCartQty > 0 ? currentCartQty : Math.min(effectiveMin, Math.max(effectiveMin, product.availableSalesQty));
+      setDraftQty(initial);
+      setLooseSubUnit('base');
+      setLooseInput(String(initial));
     }
-  }, [product, currentCartQty]);
+  }, [product, currentCartQty, effectiveMin]);
 
   if (!product) return null;
 
   const outOfStock = product.availableSalesQty <= 0;
-  const presets = [
-    { label: `MOQ (${product.minOrderQty})`, value: product.minOrderQty },
-    { label: '+5', delta: 5 },
-    { label: '+10', delta: 10 },
-    { label: '+25', delta: 25 },
-  ];
+  const subUnitName = product.baseUnit === 'L' ? 'ml' : 'g';
+  const presets = isLoose
+    ? (product.baseUnit === 'L'
+        ? [
+            { label: '250ml', value: 0.25 },
+            { label: '500ml', value: 0.5 },
+            { label: '1L', value: 1 },
+            { label: '2L', value: 2 },
+            { label: '5L', value: 5 },
+          ]
+        : [
+            { label: '250g', value: 0.25 },
+            { label: '500g', value: 0.5 },
+            { label: '1kg', value: 1 },
+            { label: '2kg', value: 2 },
+            { label: '5kg', value: 5 },
+          ])
+    : [
+        { label: `MOQ (${product.minOrderQty})`, value: product.minOrderQty },
+        { label: '+5', delta: 5 },
+        { label: '+10', delta: 10 },
+        { label: '+25', delta: 25 },
+      ];
 
-  const clampQty = (val: number) =>
-    Math.min(Math.max(product.minOrderQty, Math.trunc(val)), Math.max(product.minOrderQty, product.availableSalesQty));
+  const clampQty = (val: number) => {
+    const clean = isLoose ? Number(val.toFixed(3)) : Math.trunc(val);
+    return Math.min(Math.max(effectiveMin, clean), Math.max(effectiveMin, product.availableSalesQty));
+  };
 
   return (
     <Modal visible={product !== null} transparent animationType="slide" onRequestClose={onClose}>
@@ -173,17 +201,72 @@ export function ProductDetailSheet({
 
             {!outOfStock && (
               <>
-                <Text style={styles.presetTitle}>Quick Quantity Presets</Text>
+                <Text style={styles.presetTitle}>
+                  {isLoose ? `Select Loose Quantity (${product.baseUnit} / ${subUnitName})` : 'Quick Quantity Presets'}
+                </Text>
+                {isLoose && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                    <View style={{ flexDirection: 'row', borderRadius: 10, borderWidth: 1, borderColor: THEME.border, overflow: 'hidden' }}>
+                      <TouchableOpacity
+                        style={{ paddingHorizontal: 12, paddingVertical: 7, backgroundColor: looseSubUnit === 'base' ? THEME.forest : THEME.cardBg }}
+                        onPress={() => {
+                          setLooseSubUnit('base');
+                          setLooseInput(String(draftQty));
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: looseSubUnit === 'base' ? '#FFFFFF' : THEME.charcoal }}>
+                          {product.baseUnit}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={{ paddingHorizontal: 12, paddingVertical: 7, backgroundColor: looseSubUnit === 'sub' ? THEME.forest : THEME.cardBg }}
+                        onPress={() => {
+                          setLooseSubUnit('sub');
+                          setLooseInput(String(Math.round(draftQty * 1000)));
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: looseSubUnit === 'sub' ? '#FFFFFF' : THEME.charcoal }}>
+                          {subUnitName}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    <TextInput
+                      style={{
+                        flex: 1,
+                        borderWidth: 1,
+                        borderColor: THEME.border,
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                        fontSize: 14,
+                        fontWeight: '700',
+                        color: THEME.charcoal,
+                        backgroundColor: THEME.cardBg,
+                      }}
+                      keyboardType="decimal-pad"
+                      value={looseInput}
+                      onChangeText={(txt) => {
+                        setLooseInput(txt);
+                        const num = Number.parseFloat(txt);
+                        if (Number.isFinite(num) && num > 0) {
+                          const baseVal = looseSubUnit === 'sub' ? num / 1000 : num;
+                          setDraftQty(clampQty(baseVal));
+                        }
+                      }}
+                      placeholder={`Enter ${looseSubUnit === 'sub' ? subUnitName : product.baseUnit}`}
+                    />
+                  </View>
+                )}
                 <View style={styles.presetRow}>
-                  {presets.map((p) => (
+                  {presets.map((p: any) => (
                     <TouchableOpacity
                       key={p.label}
                       style={styles.presetChip}
-                      onPress={() =>
-                        setDraftQty((prev) =>
-                          clampQty(p.value !== undefined ? p.value : prev + (p.delta || 0))
-                        )
-                      }
+                      onPress={() => {
+                        const next = clampQty(p.value !== undefined ? p.value : draftQty + (p.delta || 0));
+                        setDraftQty(next);
+                        setLooseInput(looseSubUnit === 'sub' ? String(Math.round(next * 1000)) : String(next));
+                      }}
                     >
                       <Text style={styles.presetText}>{p.label}</Text>
                     </TouchableOpacity>
@@ -194,18 +277,20 @@ export function ProductDetailSheet({
                   <View>
                     <Text style={styles.liveLabel}>Selected Volume</Text>
                     <Text style={styles.liveVol}>
-                      {formatSalesAndBase(
-                        draftQty,
-                        product.salesUnit,
-                        product.conversionFactorMillis,
-                        product.baseUnit
-                      )}
+                      {isLoose
+                        ? `${draftQty.toFixed(3)} ${product.baseUnit}`
+                        : formatSalesAndBase(
+                            draftQty,
+                            product.salesUnit,
+                            product.conversionFactorMillis,
+                            product.baseUnit
+                          )}
                     </Text>
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={styles.liveLabel}>Subtotal</Text>
                     <Text style={styles.liveTotal}>
-                      {formatRupees(product.ratePaise * draftQty)}
+                      {formatRupees(Math.round(product.ratePaise * draftQty))}
                     </Text>
                   </View>
                 </View>
@@ -223,7 +308,11 @@ export function ProductDetailSheet({
                 <View style={styles.stepper}>
                   <TouchableOpacity
                     style={styles.stepBtn}
-                    onPress={() => setDraftQty((q) => clampQty(q - 1))}
+                    onPress={() => {
+                      const next = clampQty(draftQty - (isLoose ? 0.5 : 1));
+                      setDraftQty(next);
+                      setLooseInput(looseSubUnit === 'sub' ? String(Math.round(next * 1000)) : String(next));
+                    }}
                   >
                     <Ionicons name="remove" size={18} color={THEME.charcoal} />
                   </TouchableOpacity>

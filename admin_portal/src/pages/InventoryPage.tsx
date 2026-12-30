@@ -25,6 +25,7 @@ import {
 import { adminApi, exportRowsToCsv, formatRupees } from '../services/api';
 import { GodownAddProductDrawer } from '../components/GodownAddProductDrawer';
 import {
+  BreakOpenPackModal,
   ClearWholeTableModal,
   ProductStockDetailModal,
   ReceiveStockModal,
@@ -113,6 +114,7 @@ export function InventoryPage({
   const [showImportModal, setShowImportModal] = useState(false);
   const [clearAllMode, setClearAllMode] = useState<'stock_only' | 'archive_products' | null>(null);
   const [detailModal, setDetailModal] = useState<{ item: any; editMode: boolean } | null>(null);
+  const [breakPackItem, setBreakPackItem] = useState<any | null>(null);
   const [reservationsModalItem, setReservationsModalItem] = useState<any | null>(null);
   const [quarantineItem, setQuarantineItem] = useState<any | null>(null);
   const [quarQty, setQuarQty] = useState('');
@@ -1222,6 +1224,25 @@ export function InventoryPage({
 
                           <td style={{ textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              {item.isLoose && item.sourceProductId && !item.isArchived && (
+                                <button
+                                  type="button"
+                                  onClick={() => setBreakPackItem(item)}
+                                  style={{
+                                    padding: '5px 9px',
+                                    borderRadius: 7,
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                    background: '#ECF5EE',
+                                    color: '#2D6A3E',
+                                    border: '1px solid #C3DEC9',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Break Pack
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setDetailModal({ item, editMode: false })}
@@ -1768,6 +1789,22 @@ export function InventoryPage({
           onClose={() => setDetailModal(null)}
           onSuccess={(msg) => {
             setDetailModal(null);
+            showToast(msg);
+            loadStock();
+            onDataChanged();
+          }}
+        />
+      )}
+
+      {breakPackItem && (
+        <BreakOpenPackModal
+          token={token}
+          looseItem={breakPackItem}
+          sourceItem={items.find((x) => x.productId === breakPackItem.sourceProductId) ?? null}
+          location={location}
+          onClose={() => setBreakPackItem(null)}
+          onSuccess={(msg) => {
+            setBreakPackItem(null);
             showToast(msg);
             loadStock();
             onDataChanged();

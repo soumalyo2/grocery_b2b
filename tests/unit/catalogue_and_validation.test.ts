@@ -20,7 +20,7 @@ describe('61-Product Catalogue & Godown Seed Integrity', () => {
   });
 
   it('defines 5 categories and all 61 exact products with expected counts', () => {
-    expect(DEMO_CATEGORIES).toHaveLength(5);
+    expect(DEMO_CATEGORIES).toHaveLength(6);
     expect(DEMO_PRODUCTS).toHaveLength(61);
 
     const counts = new Map<string, number>();

@@ -4,6 +4,7 @@ import { AppError } from './authService';
 import { recordAudit } from './auditService';
 import { sseHub } from './sseHub';
 import { computeDeliveryChargePaise } from '../../../shared/validation';
+import { computeLineTotalPaise, toQtyMilli } from '../../../shared/utils/looseQty';
 import type {
   CustomerAddressDto,
   DeliveryQuoteDto,
@@ -270,7 +271,7 @@ export function updateDeliveryRule(
 export function calculateDeliveryQuote(input: {
   locationId: string;
   pincode?: string | null;
-  items: { godownProductId: string; qty: number }[];
+  items: { godownProductId: string; qty: number; qtyMilli?: number }[];
 }): DeliveryQuoteDto {
   const db = getDb();
   let subtotalPaise = 0;
@@ -279,14 +280,26 @@ export function calculateDeliveryQuote(input: {
 
   for (const item of input.items) {
     const gp = db
-      .prepare('SELECT * FROM godown_products WHERE id = ? AND location_id = ? AND is_enabled = 1')
+      .prepare(`
+        SELECT gp.*, p.is_loose
+        FROM godown_products gp
+        JOIN products p ON gp.product_id = p.id
+        WHERE gp.id = ? AND gp.location_id = ? AND gp.is_enabled = 1
+      `)
       .get(item.godownProductId, input.locationId) as any;
     if (!gp) {
       throw new AppError(400, `Product ${item.godownProductId} is not enabled at this godown`);
     }
-    subtotalPaise += gp.rate_paise * item.qty;
-    totalShippingWeightGrams += gp.shipping_weight_grams * item.qty;
-    totalBaseUnitQtyMillis += gp.conversion_factor_millis * item.qty;
+    if (gp.is_loose === 1) {
+      const qtyMilli = item.qtyMilli ?? toQtyMilli(item.qty);
+      subtotalPaise += computeLineTotalPaise(qtyMilli, gp.rate_paise);
+      totalShippingWeightGrams += Math.round((gp.shipping_weight_grams * qtyMilli) / 1000);
+      totalBaseUnitQtyMillis += qtyMilli;
+    } else {
+      subtotalPaise += gp.rate_paise * item.qty;
+      totalShippingWeightGrams += gp.shipping_weight_grams * item.qty;
+      totalBaseUnitQtyMillis += gp.conversion_factor_millis * item.qty;
+    }
   }
 
   const rule = db

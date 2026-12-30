@@ -554,6 +554,7 @@ export function ReceiveStockModal({
 }) {
   const [sku, setSku] = useState(items[0]?.sku || '');
   const [qty, setQty] = useState('');
+  const [unitMode, setUnitMode] = useState<'pack' | 'base'>('pack');
   const [batchNo, setBatchNo] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const [note, setNote] = useState('');
@@ -561,15 +562,19 @@ export function ReceiveStockModal({
   const [error, setError] = useState<string | null>(null);
 
   const selected = items.find((i) => i.sku === sku);
+  const isLoose = Boolean(selected?.isLoose);
+  const packLabel = selected?.packLabel || 'Bag';
+  const packSizeBase = Number(((selected?.packSizeMilli || 25000) / 1000).toFixed(3));
   const currentAvail = selected?.availableSalesQty ?? 0;
-  const parsedQty = Math.trunc(Number(qty));
-  const unitLabel = selected?.salesUnit || 'Unit';
+  const parsedNum = Number(qty);
+  const parsedQty = isLoose && unitMode === 'base' ? parsedNum : Math.trunc(parsedNum);
+  const unitLabel = isLoose ? (unitMode === 'pack' ? packLabel : selected?.baseUnit || 'kg') : (selected?.salesUnit || 'Unit');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const num = Math.trunc(Number(qty));
-    if (!sku || !(num > 0)) {
-      setError('Select a SKU and enter a positive whole quantity');
+    const num = isLoose && unitMode === 'base' ? Number(qty) : Math.trunc(Number(qty));
+    if (!sku || !Number.isFinite(num) || !(num > 0)) {
+      setError('Select a SKU and enter a positive quantity');
       return;
     }
     setSubmitting(true);
@@ -578,12 +583,16 @@ export function ReceiveStockModal({
       await adminApi.receiveStock(token, location.id, {
         sku,
         quantity: num,
+        unit_mode: isLoose ? unitMode : undefined,
         reason: 'New Purchase / Received from Supplier',
         note: note.trim() || undefined,
         batch_no: batchNo.trim() || undefined,
         expiry_date: expiryDate || undefined,
       });
-      onSuccess(`Received +${formatUnitQty(num, selected?.salesUnit || 'Unit')} for ${sku}`);
+      const addedText = isLoose && unitMode === 'pack'
+        ? `${num} ${packLabel} (+${(num * packSizeBase).toFixed(3)} ${selected?.baseUnit})`
+        : formatUnitQty(num, unitLabel);
+      onSuccess(`Received +${addedText} for ${sku}`);
       onClose();
     } catch (err: any) {
       setError(err.message || 'Failed to receive stock');
@@ -625,12 +634,45 @@ export function ReceiveStockModal({
           </select>
         </div>
 
+        {isLoose && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--pos-bg)', border: '1px solid var(--pos-border)' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--pos-charcoal)' }}>
+              Loose Pool Input Mode (1 {packLabel} = {packSizeBase} {selected?.baseUnit})
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`period-pill ${unitMode === 'pack' ? 'active' : ''}`}
+                onClick={() => setUnitMode('pack')}
+              >
+                Add by {packLabel}s
+              </button>
+              <button
+                type="button"
+                className={`period-pill ${unitMode === 'base' ? 'active' : ''}`}
+                onClick={() => setUnitMode('base')}
+              >
+                Add direct {selected?.baseUnit}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
           <div>
             <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>
-              Quantity ({selected?.salesUnit || 'Units'}) *
+              Quantity ({unitLabel}) *
             </label>
-            <input className="input" type="number" min="1" step="1" style={{ width: '100%' }} value={qty} onChange={(e) => setQty(e.target.value)} required />
+            <input
+              className="input"
+              type="number"
+              min={isLoose && unitMode === 'base' ? '0.001' : '1'}
+              step={isLoose && unitMode === 'base' ? '0.001' : '1'}
+              style={{ width: '100%' }}
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              required
+            />
           </div>
           <div>
             <label
@@ -657,7 +699,7 @@ export function ReceiveStockModal({
           </div>
         </div>
 
-        {selected && qty.trim() !== '' && Number.isInteger(parsedQty) && parsedQty > 0 && (
+        {selected && qty.trim() !== '' && Number.isFinite(parsedQty) && parsedQty > 0 && (
           <div
             style={{
               padding: '8px 12px',
@@ -988,6 +1030,127 @@ export function ReservationsPopoverModal({
           </div>
         )}
       </div>
+    </DetailModal>
+  );
+}
+
+export function BreakOpenPackModal({
+  token,
+  looseItem,
+  sourceItem,
+  location,
+  onClose,
+  onSuccess,
+}: {
+  token: string;
+  looseItem: any;
+  sourceItem: any | null;
+  location: { id: string; name: string; code: string };
+  onClose: () => void;
+  onSuccess: (msg: string) => void;
+}) {
+  const [packCount, setPackCount] = useState('1');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const count = Math.trunc(Number(packCount || 0));
+  const packLabel = looseItem.packLabel || 'Bag';
+  const packSizeBase = Number(((looseItem.packSizeMilli || 25000) / 1000).toFixed(3));
+  const addedBase = count > 0 ? Number((count * packSizeBase).toFixed(3)) : 0;
+  const srcAvail = Number(sourceItem?.availableSalesQty ?? 0);
+  const looseAvail = Number(looseItem.availableSalesQty ?? 0);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!Number.isInteger(count) || count <= 0) {
+      setError('Enter a valid positive integer pack count.');
+      return;
+    }
+    if (sourceItem && count > srcAvail) {
+      setError(`Only ${srcAvail} ${packLabel}(s) available in packaged SKU ${sourceItem.sku}.`);
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await adminApi.breakPack(token, location.id, {
+        looseProductId: looseItem.productId,
+        packCount: count,
+        idempotencyKey: `bp_${location.code}_${looseItem.sku}_${Date.now()}`,
+      });
+      onSuccess(
+        `Broke open ${count} ${packLabel}(s) → +${(res.addedMilli / 1000).toFixed(3)} ${looseItem.baseUnit} added to ${looseItem.sku}`
+      );
+      onClose();
+    } catch (err: any) {
+      setError(err.message || 'Failed to break open pack');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <DetailModal
+      open={true}
+      onClose={onClose}
+      title="Break Open Pack → Loose Pool"
+      subtitle={`${looseItem.sku} — ${looseItem.name} (${location.name} · ${location.code})`}
+      badgeText="Pack-to-Loose"
+      badgeClassName="pill badge-active"
+      icon={<PackagePlus size={20} />}
+      maxWidth={560}
+      footerActions={
+        <button type="submit" form="break-pack-form" className="btn btn-primary" disabled={submitting || !sourceItem}>
+          {submitting ? 'Transferring...' : 'Confirm Break Open Pack'}
+        </button>
+      }
+    >
+      {error && (
+        <div className="pill badge-due" style={{ display: 'block', padding: '8px 12px' }}>
+          {error}
+        </div>
+      )}
+      <form id="break-pack-form" onSubmit={handleSubmit} className="card" style={{ padding: '16px 18px', display: 'grid', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--pos-bg)', border: '1px solid var(--pos-border)' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pos-muted)' }}>Packaged Source SKU</div>
+            <div style={{ fontSize: 13, fontWeight: 800, marginTop: 2 }}>
+              {sourceItem ? `${sourceItem.sku} — ${sourceItem.name}` : 'Source SKU not found in hub'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--pos-sage)', fontWeight: 700, marginTop: 4 }} className="tabular">
+              Available: {sourceItem ? `${srcAvail} ${packLabel}(s)` : '—'}
+            </div>
+          </div>
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--pos-bg)', border: '1px solid var(--pos-border)' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pos-muted)' }}>Target Loose Pool</div>
+            <div style={{ fontSize: 13, fontWeight: 800, marginTop: 2 }}>{looseItem.sku} — {looseItem.name}</div>
+            <div style={{ fontSize: 12, color: 'var(--pos-steel)', fontWeight: 700, marginTop: 4 }} className="tabular">
+              Current Pool: {looseAvail.toFixed(3)} {looseItem.baseUnit}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>
+            Number of {packLabel}s to Break Open (1 {packLabel} = {packSizeBase} {looseItem.baseUnit}) *
+          </label>
+          <input
+            className="input tabular"
+            type="number"
+            min="1"
+            step="1"
+            value={packCount}
+            onChange={(e) => setPackCount(e.target.value)}
+            required
+          />
+        </div>
+
+        {count > 0 && (
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#ECF5EE', border: '1px solid #C3DEC9', fontSize: 12.5, fontWeight: 700, color: '#2D6A3E' }} className="tabular">
+            Preview: Packaged {srcAvail} → {Math.max(0, srcAvail - count)} {packLabel}(s) · Loose Pool {looseAvail.toFixed(3)} → {(looseAvail + addedBase).toFixed(3)} {looseItem.baseUnit} (+{addedBase.toFixed(3)} {looseItem.baseUnit})
+          </div>
+        )}
+      </form>
     </DetailModal>
   );
 }
