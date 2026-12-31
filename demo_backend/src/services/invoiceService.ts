@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../database/db';
 import { AppError } from './authService';
 import { recordAudit } from './auditService';
+import { syncWarehouseStockFromHubEvent } from './warehouseMapService';
 import {
   computeLineTotalPaise,
   fromQtyMilli,
@@ -585,6 +586,19 @@ export function createInvoice(payload: CreateInvoiceInput, actor: AuthenticatedU
         it.taxAmountPaise,
         it.lineTotalPaise
       );
+
+      syncWarehouseStockFromHubEvent(db, {
+        hubId: payload.godownId,
+        productId: it.productId,
+        deltaMilli: -it.qtyMilli,
+        eventType: 'SALE_OUT',
+        refType: 'INVOICE',
+        refId: invoiceId,
+        note: `POS sale (${it.sku})`,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorCode: actor.staffCode,
+      });
     }
 
     const insertPaymentStmt = db.prepare(`
@@ -898,6 +912,19 @@ export function processItemReturn(payload: ProcessReturnPayload, actor: Authenti
         `Return on ${invoice.invoice_number}: ${payload.reason.trim()}`,
         actor.id
       );
+
+      syncWarehouseStockFromHubEvent(db, {
+        hubId: invoice.godown_id,
+        productId: item.product_id,
+        deltaMilli: returnQtyMilli,
+        eventType: 'RETURN_IN',
+        refType: 'INVOICE_RETURN',
+        refId: returnRecordId,
+        note: `Return on ${invoice.invoice_number}`,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorCode: actor.staffCode,
+      });
     }
 
     if (dueDeductedPaise > 0) {

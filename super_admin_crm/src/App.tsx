@@ -24,6 +24,7 @@ import {
   UserCog,
   Users,
   AlertTriangle,
+  Warehouse,
 } from 'lucide-react';
 import { API_URL, crmApi } from './services/api';
 import { ModalCard } from './components/ModalCard';
@@ -44,6 +45,7 @@ import {
 import { TruckLoadsPage } from './pages/TruckLoadsPage';
 import { NetworkStockPage } from './pages/NetworkStockPage';
 import { DiscrepancyClaimsPage } from './pages/DiscrepancyClaimsPage';
+import { WarehouseMapPage } from './pages/WarehouseMapPage';
 
 type Tab =
   | 'dashboard'
@@ -54,6 +56,7 @@ type Tab =
   | 'stock_conflicts'
   | 'cancellations'
   | 'locations'
+  | 'warehouse_map'
   | 'inventory'
   | 'catalog'
   | 'delivery'
@@ -74,6 +77,7 @@ export default function App() {
   const [user, setUser] = useState<any | null>(null);
   const [booting, setBooting] = useState(Boolean(localStorage.getItem('crm_token')));
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [warehouseMapFocusHubId, setWarehouseMapFocusHubId] = useState('');
   const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>(() => (localStorage.getItem('crm_theme') as any) || 'light');
   const [locationFilter, setLocationFilter] = useState('');
   const [refreshSignal, setRefreshSignal] = useState(0);
@@ -208,6 +212,7 @@ export default function App() {
       'COMPLAINT_UPDATED',
       'LOCATION_UPDATED',
       'ADMIN_UPDATED',
+      'WAREHOUSE_MAP_UPDATED',
     ].forEach((ev) => es.addEventListener(ev, bump));
 
     return () => es.close();
@@ -267,6 +272,7 @@ export default function App() {
       label: 'Warehouse',
       items: [
         { id: 'locations', label: 'Godowns & Pincodes', icon: MapPin },
+        { id: 'warehouse_map', label: 'Warehouse Map', icon: Warehouse },
         { id: 'inventory', label: 'Inventory & Transfers', icon: ArrowLeftRight },
         { id: 'network_stock', label: 'Network Stock', icon: Boxes },
         { id: 'catalog', label: 'Catalogue, Units & Rates', icon: Tag },
@@ -404,7 +410,7 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
-            {!['network_stock', 'locations', 'delivery'].includes(tab) && (
+            {!['network_stock', 'locations', 'delivery', 'warehouse_map'].includes(tab) && (
               <select
                 className="select"
                 style={{ width: 'auto', minWidth: 168, padding: '5px 30px 5px 10px', fontSize: 12 }}
@@ -523,6 +529,19 @@ export default function App() {
                 setLocationFilter(locId);
                 setTab('staff');
               }}
+              onOpenWarehouseMap={(locId) => {
+                setWarehouseMapFocusHubId(locId);
+                setTab('warehouse_map');
+              }}
+            />
+          )}
+          {tab === 'warehouse_map' && (
+            <WarehouseMapPage
+              token={token}
+              refreshSignal={refreshSignal}
+              sseConnected={sseConnected}
+              initialFocusHubId={warehouseMapFocusHubId}
+              onNotify={(msg, tone) => toast.push({ title: msg, tone: tone || 'info' })}
             />
           )}
           {tab === 'admins' && <AdminsPage token={token} refreshSignal={refreshSignal} />}

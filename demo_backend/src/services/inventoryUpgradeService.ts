@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../database/db';
 import { AppError } from './authService';
 import { recordAudit } from './auditService';
+import { syncWarehouseStockFromHubEvent } from './warehouseMapService';
 import { sseHub } from './sseHub';
 import { computeRatePerBaseUnitPaise } from '../../../shared/validation';
 import type { UserRole } from '../../../shared/types';
@@ -575,6 +576,18 @@ export function adjustInventoryByMode(input: {
       input.actorId
     );
 
+    if (delta !== 0) {
+      syncWarehouseStockFromHubEvent(db, {
+        hubId: input.godownId,
+        productId: row.product_id,
+        deltaMilli: delta * 1000,
+        eventType: 'QUICK_OUT',
+        refType: 'CLEAR_STOCK',
+        note: input.reason,
+        actorId: input.actorId,
+      });
+    }
+
     db.prepare(`
       INSERT INTO stock_movements (
         id, godown_id, sku, product_id, godown_product_id, ref_type, ref_id,
@@ -682,6 +695,18 @@ export function clearSingleSkuStock(input: {
       input.note ? `${input.reason} — ${input.note}` : input.reason,
       input.actorId
     );
+
+    if (delta !== 0) {
+      syncWarehouseStockFromHubEvent(db, {
+        hubId: input.godownId,
+        productId: row.product_id,
+        deltaMilli: delta * 1000,
+        eventType: 'QUICK_OUT',
+        refType: 'CLEAR_STOCK',
+        note: input.reason,
+        actorId: input.actorId,
+      });
+    }
 
     db.prepare(`
       INSERT INTO stock_movements (

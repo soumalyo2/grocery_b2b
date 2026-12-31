@@ -15,10 +15,12 @@ export function LocationsPage({
   token,
   refreshSignal,
   onOpenStaffForHub,
+  onOpenWarehouseMap,
 }: {
   token: string;
   refreshSignal: number;
   onOpenStaffForHub?: (locationId: string) => void;
+  onOpenWarehouseMap?: (locationId: string) => void;
 }) {
   const [locations, setLocations] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
@@ -175,10 +177,22 @@ export function LocationsPage({
                 <h3 style={{ fontSize: 16.5, fontWeight: 800 }}>{loc.name}</h3>
                 <div style={{ fontSize: 12, color: 'var(--pos-muted)', marginTop: 2 }}>{loc.address}</div>
               </div>
-              <span className={`pill ${loc.isActive ? 'badge-active' : 'badge-due'}`}>
-                {loc.isActive ? 'Active' : 'Inactive'}
-              </span>
-            </div>
+                <span className={`pill ${loc.isActive ? 'badge-active' : 'badge-due'}`}>
+                  {loc.isActive ? 'Active' : 'Inactive'}
+                </span>
+              </div>
+              {onOpenWarehouseMap && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ fontSize: 11.5, padding: '4px 10px' }}
+                    onClick={() => onOpenWarehouseMap(loc.id)}
+                  >
+                    View on Map →
+                  </button>
+                </div>
+              )}
 
             <div style={{ fontSize: 12.5, display: 'grid', gap: 6 }}>
               <div><strong>Total Bookings:</strong> <span className="tabular">{loc.metrics?.totalBookings ?? 0}</span></div>

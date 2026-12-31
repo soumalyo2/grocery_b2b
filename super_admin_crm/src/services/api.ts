@@ -310,6 +310,129 @@ export const crmApi = {
       { method: 'POST', body: JSON.stringify({ isActive, auditReason }) },
       token
     ),
+
+  // Warehouse Map Canvas
+  getWarehouseMap: (token: string) =>
+    apiFetch<import('../../../shared/types/warehouseMap').WarehouseMapPayload>(
+      '/api/warehouse-map',
+      {},
+      token
+    ),
+  createWarehouse: (
+    token: string,
+    payload: { hubId: string; name: string; spaceTag?: string | null; spaceNotes?: string | null }
+  ) =>
+    apiFetch<{ warehouse: import('../../../shared/types/warehouseMap').WarehouseNode }>(
+      '/api/warehouse-map/warehouses',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  updateWarehouse: (
+    token: string,
+    id: string,
+    payload: { name?: string; spaceTag?: string | null; spaceNotes?: string | null; isActive?: boolean }
+  ) =>
+    apiFetch<{ warehouse: import('../../../shared/types/warehouseMap').WarehouseNode }>(
+      `/api/warehouse-map/warehouses/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+  reassignWarehouseHub: (
+    token: string,
+    id: string,
+    payload: { targetHubId: string; idempotencyKey?: string }
+  ) =>
+    apiFetch<{ ok: boolean; warehouseId: string; warehouseCode: string; fromHubId: string; toHubId: string }>(
+      `/api/warehouse-map/warehouses/${id}/reassign-hub`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  getWarehouseDetail: (token: string, id: string) =>
+    apiFetch<{
+      warehouse: any;
+      items: import('../../../shared/types/warehouseMap').WarehouseStockItem[];
+      ledger: import('../../../shared/types/warehouseMap').WarehouseLedgerEntry[];
+    }>(`/api/warehouse-map/warehouses/${id}/detail`, {}, token),
+  searchWarehouseSkuPicker: (token: string, id: string, search?: string, category?: string) => {
+    const qs = new URLSearchParams();
+    if (search) qs.set('search', search);
+    if (category) qs.set('category', category);
+    return apiFetch<{ items: import('../../../shared/types/warehouseMap').WarehousePickerSku[] }>(
+      `/api/warehouse-map/warehouses/${id}/sku-picker?${qs.toString()}`,
+      {},
+      token
+    );
+  },
+  assignProductToWarehouse: (
+    token: string,
+    id: string,
+    payload: { productId: string; qtyMilli: number; note?: string | null; idempotencyKey?: string }
+  ) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/warehouse-map/warehouses/${id}/assign-product`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  transferBetweenWarehouses: (
+    token: string,
+    payload: {
+      sourceWarehouseId: string;
+      targetWarehouseId: string;
+      productId: string;
+      qtyMilli: number;
+      mode: 'SPLIT' | 'MOVE_ALL';
+      note?: string | null;
+      idempotencyKey?: string;
+    }
+  ) =>
+    apiFetch<{ ok: boolean }>(
+      '/api/warehouse-map/transfer',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  quickAdjustWarehouseStock: (
+    token: string,
+    id: string,
+    payload: {
+      productId: string;
+      direction: 'IN' | 'OUT';
+      qtyMilli: number;
+      note?: string | null;
+      idempotencyKey?: string;
+    }
+  ) =>
+    apiFetch<{ ok: boolean; balanceAfterMilli: number }>(
+      `/api/warehouse-map/warehouses/${id}/quick-adjust`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  saveWarehouseLayout: (token: string, layouts: Array<{ nodeKey: string; x: number; y: number }>) =>
+    apiFetch<{ ok: boolean }>(
+      '/api/warehouse-map/layout',
+      { method: 'PUT', body: JSON.stringify({ layouts }) },
+      token
+    ),
+  createCanvasNote: (
+    token: string,
+    payload: { hubId?: string | null; text: string; colorTone?: 'ochre' | 'sage' | 'steel' | 'sand' }
+  ) =>
+    apiFetch<{ note: import('../../../shared/types/warehouseMap').CanvasNote }>(
+      '/api/warehouse-map/notes',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  updateCanvasNote: (
+    token: string,
+    id: string,
+    payload: { text?: string; colorTone?: 'ochre' | 'sage' | 'steel' | 'sand' }
+  ) =>
+    apiFetch<{ note: import('../../../shared/types/warehouseMap').CanvasNote }>(
+      `/api/warehouse-map/notes/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+  deleteCanvasNote: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/warehouse-map/notes/${id}`, { method: 'DELETE' }, token),
 };
 
 export function formatRupees(paise: number | undefined | null): string {
