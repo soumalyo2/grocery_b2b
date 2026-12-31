@@ -1,6 +1,7 @@
 export type UserRole = 'CUSTOMER' | 'LOCATION_ADMIN' | 'STAFF' | 'GODOWN_STAFF' | 'SUPER_ADMIN';
 export * from './pos';
 export * from './truck';
+export * from './warehouseMap';
 
 export type BookingStatus =
   | 'PENDING'
@@ -289,10 +290,15 @@ export interface SSEEventPayload {
     | 'COMPLAINT_UPDATED'
     | 'LOCATION_UPDATED'
     | 'ADMIN_UPDATED'
+    | 'WAREHOUSE_MAP_UPDATED'
     | 'CONNECTED';
   locationId?: string | null;
   bookingId?: string;
   productId?: string;
+  warehouseId?: string;
+  eventType?: string;
+  sku?: string;
+  deltaMilli?: number;
   timestamp: string;
   message?: string;
 }

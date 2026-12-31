@@ -21,6 +21,7 @@ import {
 } from './routes/truckRoutes';
 import { dueRouter } from './routes/dueRoutes';
 import { customerHubRouter } from './routes/customerHubRoutes';
+import { warehouseMapRouter } from './routes/warehouseMapRoutes';
 import { AppError } from './services/authService';
 
 export function createApp() {
@@ -53,6 +54,7 @@ export function createApp() {
   app.use('/api/stock-movements', stockMovementRouter);
   app.use('/api/customers', customerHubRouter);
   app.use('/api/dues', dueRouter);
+  app.use('/api/warehouse-map', warehouseMapRouter);
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof AppError) {
