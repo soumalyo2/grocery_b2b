@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BrandLogo } from '../components/BrandLogo';
+import { useLanguage } from '../i18n/LanguageContext';
 import { THEME, formatRupees } from '../theme';
 import { DEFAULT_API_BASE_URL, customerApi, getApiBaseUrl, setApiBaseUrl } from '../../services/api';
 import { setLocalItem } from '../../services/localDb';
@@ -42,8 +44,8 @@ export function AccountScreen({
   onOpenSupport,
   onLogout,
 }: Props) {
+  const { lang, setLang, t } = useLanguage();
   const [subpage, setSubpage] = useState<AccountSubpage>('menu');
-  const [language, setLanguage] = useState<'en' | 'hi'>('en');
 
   const [shopName, setShopName] = useState(user.shopName || user.name);
   const [ownerName, setOwnerName] = useState(user.ownerName || '');
@@ -300,20 +302,28 @@ export function AccountScreen({
           <View style={[styles.menuIconBox, { backgroundColor: THEME.softSageTint }]}>
             <Ionicons name="language-outline" size={18} color={THEME.deepSage} />
           </View>
-          <Text style={[styles.menuTitle, { flex: 1 }]}>Language</Text>
-          <View style={styles.langTrack}>
-            <TouchableOpacity
-              style={[styles.langBtn, language === 'en' && styles.langBtnActive]}
-              onPress={() => setLanguage('en')}
-            >
-              <Text style={[styles.langText, language === 'en' && styles.langTextActive]}>English</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.langBtn, language === 'hi' && styles.langBtnActive]}
-              onPress={() => setLanguage('hi')}
-            >
-              <Text style={[styles.langText, language === 'hi' && styles.langTextActive]}>हिन्दी</Text>
-            </TouchableOpacity>
+          <Text style={[styles.menuTitle, { flex: 1 }]}>{t('common.language')}</Text>
+          <View style={styles.langTrack} accessibilityRole="radiogroup">
+            {(['en', 'hi'] as const).map((code) => {
+              const active = lang === code;
+              return (
+                <Pressable
+                  key={code}
+                  onPress={() => setLang(code)}
+                  style={[styles.langPill, active && styles.langPillActive]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  hitSlop={6}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.langText, active && styles.langTextActive]}
+                  >
+                    {code === 'en' ? 'English' : 'हिन्दी'}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
 
@@ -323,7 +333,7 @@ export function AccountScreen({
           <View style={[styles.menuIconBox, { backgroundColor: THEME.softAmberTint }]}>
             <Ionicons name="notifications-outline" size={18} color={THEME.amberActiveIcon} />
           </View>
-          <Text style={[styles.menuTitle, { flex: 1 }]}>Notifications</Text>
+          <Text style={[styles.menuTitle, { flex: 1 }]}>{t('notifications.title')}</Text>
           {unreadCount > 0 && (
             <View style={styles.notifCountPill}>
               <Text style={styles.notifCountText}>{unreadCount}</Text>
@@ -557,8 +567,8 @@ const styles = StyleSheet.create({
     borderRadius: 99,
     padding: 3,
   },
-  langBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99 },
-  langBtnActive: { backgroundColor: '#FFFFFF' },
+  langPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99 },
+  langPillActive: { backgroundColor: '#FFFFFF' },
   langText: { fontSize: 11.5, fontWeight: '700', color: THEME.mutedText },
   langTextActive: { color: THEME.charcoal, fontWeight: '800' },
   notifCountPill: {

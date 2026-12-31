@@ -29,6 +29,7 @@ import { AppPreloader } from './src/components/AppPreloader';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { NotificationToastHost, type MobileToastItem } from './src/components/NotificationToastHost';
 import { cleanNotificationCopy, SeenNotificationTracker } from '../shared/utils/notificationFormat';
+import { LanguageProvider, useLanguage } from './src/i18n/LanguageContext';
 import { useAndroidBackNavigation } from './src/hooks/useAndroidBackNavigation';
 import { THEME } from './src/theme';
 import { customerApi, getApiBaseUrl, setApiBaseUrl } from './services/api';
@@ -49,13 +50,16 @@ export default function App() {
   return (
     <ErrorBoundary>
       <SafeAreaProvider>
-        <AppContent />
+        <LanguageProvider>
+          <AppContent />
+        </LanguageProvider>
       </SafeAreaProvider>
     </ErrorBoundary>
   );
 }
 
 function AppContent() {
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const bottomNavPad = Math.max(insets.bottom, 10) + 6;
   const topSafePad = Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight || 0 : 0);
@@ -654,10 +658,10 @@ function AppContent() {
           <View style={styles.bottomNav}>
             {(
               [
-                { id: 'home', label: 'Home', icon: 'home' },
-                { id: 'catalog', label: 'Catalog', icon: 'grid' },
-                { id: 'orders', label: 'Orders', icon: 'receipt', badge: bookings.length },
-                { id: 'account', label: 'Account', icon: 'person' },
+                { id: 'home', label: t('tabs.home'), icon: 'home' },
+                { id: 'catalog', label: t('tabs.catalog'), icon: 'grid' },
+                { id: 'orders', label: t('tabs.orders'), icon: 'receipt', badge: bookings.length },
+                { id: 'account', label: t('tabs.account'), icon: 'person' },
               ] as const
             ).map((t) => {
               const isActive = activeTab === t.id;

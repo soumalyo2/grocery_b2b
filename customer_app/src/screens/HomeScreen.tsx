@@ -13,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { PHOTO_FALLBACKS, ProductVisual } from '../../components/ProductVisual';
 import { THEME, formatRupees } from '../theme';
+import { useLanguage } from '../i18n/LanguageContext';
 import type {
   Booking,
   BookingStatus,
@@ -116,8 +117,14 @@ export function HomeScreen({
   const ownerDisplay = user.ownerName || user.name || 'Partner';
   const duePaise = user?.currentDuePaise ?? 0;
 
+  const { t } = useLanguage();
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const greetingText =
+    hour < 12
+      ? t('home.goodMorning', { name: ownerDisplay })
+      : hour < 17
+      ? t('home.goodAfternoon', { name: ownerDisplay })
+      : t('home.goodEvening', { name: ownerDisplay });
   const activeIdx = latest ? getProgressIndex(latest.status) : 0;
 
   const handlePickHub = (loc: Location, addr?: CustomerAddress | null) => {
@@ -142,10 +149,10 @@ export function HomeScreen({
             <View style={styles.heroTopRow}>
               <View style={{ flex: 1, flexShrink: 1 }}>
                 <Text style={styles.shopEyebrow} maxFontSizeMultiplier={1.2}>
-                  WHOLESALE STOREFRONT
+                  {t('home.wholesaleStorefront').toUpperCase()}
                 </Text>
                 <Text style={styles.greetingText} numberOfLines={1}>
-                  {greeting}, {ownerDisplay}
+                  {greetingText}
                 </Text>
                 <Text style={styles.shopName} numberOfLines={1} maxFontSizeMultiplier={1.2}>
                   {user.shopName || user.name}
@@ -198,7 +205,7 @@ export function HomeScreen({
                   maxFontSizeMultiplier={1.2}
                   numberOfLines={1}
                 >
-                  Switch {isHubDropdownOpen ? '▴' : '▾'}
+                  {t('home.switchHub')} {isHubDropdownOpen ? '▴' : '▾'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -311,9 +318,9 @@ export function HomeScreen({
 
         {/* BROWSE CATEGORIES — 3-COLUMN GRID WITH SUBTLE BLENDED PHOTOS */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeading}>Browse categories</Text>
+          <Text style={styles.sectionHeading}>{t('home.browseCategories')}</Text>
           <TouchableOpacity onPress={() => onOpenCatalog(undefined)}>
-            <Text style={styles.seeAll}>See all</Text>
+            <Text style={styles.seeAll}>{t('home.seeAll')}</Text>
           </TouchableOpacity>
         </View>
         <View style={styles.catGrid3Col}>

@@ -17,6 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { THEME } from '../../src/theme';
+import { useLanguage } from '../../src/i18n/LanguageContext';
 import type { NotificationItem } from '../../types';
 
 interface Props {
@@ -103,6 +104,7 @@ export function NotificationsSheet({
   onMarkAllRead,
   onOpenOrder,
 }: Props) {
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -245,7 +247,7 @@ export function NotificationsSheet({
                 ellipsizeMode="tail"
                 maxFontSizeMultiplier={1.15}
               >
-                Notifications
+                {t('notifications.title')}
               </Text>
 
               <View style={styles.headerActions}>
@@ -265,7 +267,7 @@ export function NotificationsSheet({
                     maxFontSizeMultiplier={1.15}
                     numberOfLines={1}
                   >
-                    Mark all read
+                    {t('common.markAllRead')}
                   </Text>
                 </TouchableOpacity>
 
@@ -285,7 +287,10 @@ export function NotificationsSheet({
             <View style={styles.filterGroup}>
               {(['all', 'unread'] as const).map((tab) => {
                 const active = filter === tab;
-                const label = tab === 'all' ? `All (${notifications.length})` : `Unread (${unreadCount})`;
+                const label =
+                  tab === 'all'
+                    ? `${t('common.all')} (${notifications.length})`
+                    : `${t('common.unread')} (${unreadCount})`;
                 return (
                   <TouchableOpacity
                     key={tab}
@@ -318,10 +323,10 @@ export function NotificationsSheet({
                 <View style={styles.emptyIconWrap}>
                   <Ionicons name="checkmark-circle-outline" size={34} color={THEME.sageDeep} />
                 </View>
-                <Text style={styles.emptyTitle}>You're all caught up!</Text>
+                <Text style={styles.emptyTitle}>{t('notifications.allCaughtUp')}</Text>
                 <Text style={styles.emptySub}>
                   {filter === 'unread'
-                    ? 'No unread notifications right now.'
+                    ? t('notifications.noUnread')
                     : 'Order updates and hub alerts will appear here.'}
                 </Text>
               </View>
